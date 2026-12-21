@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/theme_presets.dart';
@@ -183,6 +184,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
+    clipBehavior: Clip.antiAlias,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    ),
     builder: (context) => FractionallySizedBox(
       heightFactor: 0.9,
       child: _ThemeEditorSheet(settings: _settings, onChanged: _changeSettings),
@@ -193,6 +198,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
+    clipBehavior: Clip.antiAlias,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    ),
     builder: (context) => FractionallySizedBox(
       heightFactor: 0.9,
       child: _BackgroundEditorSheet(
@@ -428,43 +437,85 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         _SettingsRow(
           label: 'Dirección del PC IP puerto',
-          builder: () => TextField(
-            controller: widget.addressController,
-            keyboardType: TextInputType.url,
-            decoration: const InputDecoration(
-              labelText: 'Dirección del PC',
-              hintText: '192.168.1.15:8000',
-              border: OutlineInputBorder(),
+          builder: () => Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: TextField(
+              controller: widget.addressController,
+              keyboardType: TextInputType.url,
+              decoration: InputDecoration(
+                labelText: 'Dirección del PC',
+                hintText: '192.168.1.15:8000',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 18,
+                ),
+              ),
+              onSubmitted: (_) => widget.onConnect(),
             ),
-            onSubmitted: (_) => widget.onConnect(),
           ),
         ),
         _SettingsRow(
           label: 'Token de seguridad',
-          builder: () => TextField(
-            controller: widget.tokenController,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'Token de seguridad',
-              border: OutlineInputBorder(),
+          builder: () => Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: TextField(
+              controller: widget.tokenController,
+              obscureText: true,
+              decoration: InputDecoration(
+                labelText: 'Token de seguridad',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 18,
+                ),
+              ),
+              onSubmitted: (_) => widget.onConnect(),
             ),
-            onSubmitted: (_) => widget.onConnect(),
           ),
         ),
         _SettingsRow(
-          label: 'Escanear QR',
-          builder: () => OutlinedButton.icon(
-            onPressed: widget.onScanQr,
-            icon: const Icon(Icons.qr_code_scanner),
-            label: const Text('Escanear QR'),
-          ),
-        ),
-        _SettingsRow(
-          label: 'Conectar',
-          builder: () => FilledButton.icon(
-            onPressed: widget.connecting ? null : widget.onConnect,
-            icon: Icon(widget.connecting ? Icons.sync : Icons.link),
-            label: Text(widget.connecting ? 'Conectando...' : 'Conectar'),
+          label: 'Escanear QR Conectar',
+          builder: () => Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: widget.onScanQr,
+                  icon: const Icon(Icons.qr_code_scanner),
+                  label: const Text('Escanear QR'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 16,
+                      horizontal: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: widget.connecting ? null : widget.onConnect,
+                  icon: Icon(widget.connecting ? Icons.sync : Icons.link),
+                  label: Text(widget.connecting ? 'Conectando...' : 'Conectar'),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 16,
+                      horizontal: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         _SettingsRow(
@@ -473,6 +524,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onPressed: widget.onForget,
             icon: const Icon(Icons.delete_outline),
             label: const Text('Olvidar PC'),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
           ),
         ),
       ]),
@@ -584,30 +642,24 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
   Color _parseColor(String value) =>
       Color(int.parse(value.substring(1), radix: 16) | 0xFF000000);
 
-  Widget _colorInput(int index) {
-    final value = _settings.theme.colors[index];
-    return TextFormField(
-      key: ValueKey('theme-color-$index-$value'),
-      initialValue: value,
-      textCapitalization: TextCapitalization.characters,
-      decoration: InputDecoration(
-        labelText: switch (index) {
-          0 => 'Primario',
-          1 => 'Secundario',
-          _ => 'Acento',
-        },
-        prefixIcon: Icon(Icons.circle, color: _parseColor(value)),
-        border: const OutlineInputBorder(),
+  String _colorLabel(int index) => switch (index) {
+    0 => 'Primario',
+    1 => 'Secundario',
+    _ => 'Acento',
+  };
+
+  Future<void> _openColorPicker(int index) async {
+    final color = await showDialog<Color>(
+      context: context,
+      builder: (context) => _ColorSpectrumDialog(
+        initialColor: _parseColor(_settings.theme.colors[index]),
+        title: _colorLabel(index),
       ),
-      onChanged: (input) {
-        if (!RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(input)) return;
-        final colors = List<String>.of(_settings.theme.colors);
-        colors[index] = input.toUpperCase();
-        _updateTheme(
-          _settings.theme.copyWith(preset: 'custom', colors: colors),
-        );
-      },
     );
+    if (color == null) return;
+    final colors = List<String>.of(_settings.theme.colors);
+    colors[index] = _colorHex(color);
+    _updateTheme(_settings.theme.copyWith(preset: 'custom', colors: colors));
   }
 
   @override
@@ -629,31 +681,103 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
           const SizedBox(height: 8),
           const Text('La vista previa se actualiza al instante.'),
           const SizedBox(height: 16),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  for (final color in colors)
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: Theme.of(context).colorScheme.onSurface,
-                        ),
-                      ),
-                    ),
-                  FilledButton(
-                    onPressed: () {},
-                    child: const Text('Vista previa'),
-                  ),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  colors.first.withValues(alpha: 0.2),
+                  Theme.of(context).colorScheme.surfaceContainerHighest,
                 ],
               ),
+              border: Border.all(color: colors.first.withValues(alpha: 0.55)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    CircleAvatar(
+                      backgroundColor: colors.first,
+                      foregroundColor: ThemePresets.contrastTextColor(
+                        colors.first,
+                      ),
+                      child: const Icon(Icons.computer),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Pocket PC',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const Text('Tu panel, a tu manera'),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.auto_awesome, color: colors.last),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    for (var index = 0; index < colors.length; index++)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: InkWell(
+                          key: ValueKey('theme-color-spot-$index'),
+                          borderRadius: BorderRadius.circular(32),
+                          onTap: () => _openColorPicker(index),
+                          child: Tooltip(
+                            message: '${_colorLabel(index)} · HEX',
+                            child: Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: colors[index],
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurface,
+                                  width: 2,
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.edit,
+                                size: 16,
+                                color: ThemePresets.contrastTextColor(
+                                  colors[index],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    const Spacer(),
+                    FilledButton(
+                      key: const ValueKey('theme-preview-button'),
+                      onPressed: () {},
+                      style: FilledButton.styleFrom(
+                        backgroundColor: colors[1],
+                        foregroundColor: ThemePresets.contrastTextColor(
+                          colors[1],
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: const Text('Conectar'),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 12),
@@ -718,11 +842,6 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
                 );
               },
             ),
-            for (var index = 0; index < _settings.theme.colors.length; index++)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: _colorInput(index),
-              ),
           ],
         ],
       ),
@@ -861,6 +980,126 @@ class _BackgroundEditorSheetState extends State<_BackgroundEditorSheet> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ColorSpectrumDialog extends StatefulWidget {
+  const _ColorSpectrumDialog({required this.initialColor, required this.title});
+
+  final Color initialColor;
+  final String title;
+
+  @override
+  State<_ColorSpectrumDialog> createState() => _ColorSpectrumDialogState();
+}
+
+class _ColorSpectrumDialogState extends State<_ColorSpectrumDialog> {
+  late final TextEditingController _hexController;
+  late Color _selectedColor;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedColor = widget.initialColor;
+    _hexController = TextEditingController(text: _colorHex(_selectedColor));
+  }
+
+  @override
+  void dispose() {
+    _hexController.dispose();
+    super.dispose();
+  }
+
+  String _colorHex(Color color) =>
+      '#${color.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
+
+  void _updateFromPicker(Color color) {
+    setState(() => _selectedColor = color);
+    final hex = _colorHex(color);
+    _hexController.value = TextEditingValue(
+      text: hex,
+      selection: TextSelection.collapsed(offset: hex.length),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      key: const ValueKey('color-picker-dialog'),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: Text('Color ${widget.title.toLowerCase()}'),
+      content: SizedBox(
+        width: 340,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ColorPicker(
+                pickerColor: _selectedColor,
+                pickerHsvColor: HSVColor.fromColor(_selectedColor),
+                onColorChanged: _updateFromPicker,
+                enableAlpha: false,
+                displayThumbColor: true,
+                labelTypes: const [],
+                hexInputBar: false,
+                paletteType: PaletteType.hsvWithHue,
+                colorPickerWidth: 300,
+                pickerAreaHeightPercent: 0.65,
+                pickerAreaBorderRadius: BorderRadius.circular(14),
+                portraitOnly: true,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const ValueKey('color-hex-input'),
+                controller: _hexController,
+                maxLength: 7,
+                textCapitalization: TextCapitalization.characters,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9a-fA-F#]')),
+                  LengthLimitingTextInputFormatter(7),
+                ],
+                decoration: InputDecoration(
+                  labelText: 'HEX',
+                  hintText: '#RRGGBB',
+                  prefixIcon: const Icon(Icons.tag),
+                  counterText: '',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                onChanged: (input) {
+                  if (!RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(input)) return;
+                  setState(
+                    () => _selectedColor = Color(
+                      int.parse(input.substring(1), radix: 16) | 0xFF000000,
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 10),
+              Container(
+                height: 34,
+                decoration: BoxDecoration(
+                  color: _selectedColor,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          key: const ValueKey('color-picker-apply'),
+          onPressed: () => Navigator.pop(context, _selectedColor),
+          child: const Text('Aplicar'),
+        ),
+      ],
     );
   }
 }

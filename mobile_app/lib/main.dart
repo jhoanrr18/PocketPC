@@ -273,11 +273,21 @@ class _ControlPageState extends State<ControlPage> {
     );
   }
 
-  Future<void> _sendPower(String action) async {
-    await _runAction(
-      () => _requireApi().sendPower(action),
-      successMessage: 'Acción de energía enviada.',
-    );
+  Future<bool> _sendPower(String action) async {
+    try {
+      await _requireApi().sendPower(action);
+      _showMessage(
+        action == 'cancel'
+            ? 'Cuenta regresiva cancelada.'
+            : 'Acción de energía enviada.',
+      );
+      return true;
+    } on ApiException catch (error) {
+      _showMessage(error.message);
+    } on FormatException catch (error) {
+      _showMessage(error.message);
+    }
+    return false;
   }
 
   Future<bool> _authorizeCriticalAction() async {
@@ -472,7 +482,10 @@ class _ControlPageState extends State<ControlPage> {
       ),
       'media': MediaScreen(onAction: _sendMedia),
       'energy': EnergyScreen(
-        onAction: _sendPower,
+        onAction: (action) async {
+          await _sendPower(action);
+        },
+        onPowerAction: _sendPower,
         authorizeCriticalAction: _authorizeCriticalAction,
       ),
       'settings': SettingsScreen(

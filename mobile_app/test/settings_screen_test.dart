@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pocket_pc_mobile/models/app_settings.dart';
 import 'package:pocket_pc_mobile/screens/settings_screen.dart';
@@ -54,6 +55,31 @@ void main() {
 
     expect(changedSettings?.theme.preset, 'pastel');
     expect(changedSettings?.theme.colors, ['#FFB5A7', '#FCD5CE', '#B5EAD7']);
+  });
+
+  testWidgets('opens the spectrum and applies a typed HEX color', (
+    tester,
+  ) async {
+    AppSettings? changedSettings;
+    await tester.pumpWidget(
+      _settingsHarness(onChanged: (settings) => changedSettings = settings),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('setting-theme')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('theme-color-spot-0')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ColorPicker), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('color-hex-input')),
+      '#FF0055',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('color-picker-apply')));
+    await tester.pumpAndSettle();
+
+    expect(changedSettings?.theme.colors.first, '#FF0055');
   });
 
   testWidgets('updates accessibility toggles immediately', (tester) async {
