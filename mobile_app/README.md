@@ -19,10 +19,14 @@ controles multimedia o solicitudes para abrir las aplicaciones permitidas.
    dispositivos de confianza.
 2. Conecta el teléfono y el PC a la misma red local.
 3. Desde esta carpeta, ejecuta `flutter run`.
-4. En la app, ingresa la IP local del PC, el puerto `8000` y el token; luego
-   toca **Conectar**.
+4. En la app, toca **Escanear QR**. Se guardarán la IP, el puerto y el token, y
+   la app intentará conectarse automáticamente. También puedes ingresar esos
+   datos manualmente y tocar **Conectar**.
 
 El agente debe estar ejecutándose para usar las estadísticas y los controles.
+La conexión guardada usa `shared_preferences`; protege el teléfono con bloqueo
+de pantalla, ya que el token se almacena en el espacio privado de la app, no en
+un almacén cifrado.
 La API no ofrece una terminal remota ni ejecuta comandos arbitrarios.
 El catálogo dinámico solo admite ejecutables `.exe`; no acepta scripts `.bat`,
 `.ps1`, `.py` ni comandos de shell. Las acciones de apagado y reinicio se

@@ -7,6 +7,10 @@ import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:web_socket_channel/io.dart';
 
+import 'core/services/storage_service.dart';
+import 'models/pc_connection.dart';
+import 'screens/qr_scanner_screen.dart';
+
 void main() {
   runApp(const PocketPcApp());
 }
@@ -37,10 +41,30 @@ class ControlPage extends StatefulWidget {
 class _ControlPageState extends State<ControlPage> {
   final _addressController = TextEditingController();
   final _tokenController = TextEditingController();
+  final _storage = StorageService();
   WebSocketChannel? _channel;
   Stream<Map<String, dynamic>>? _statsStream;
   String _status = 'Desconectado';
   bool _connecting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_restoreConnection());
+  }
+
+  Future<void> _restoreConnection() async {
+    try {
+      final connection = await _storage.loadConnection();
+      if (!mounted || connection == null) return;
+      _addressController.text = connection.address;
+      _tokenController.text = connection.token;
+      await _connect();
+    } on FormatException catch (error) {
+      await _storage.clearConnection();
+      _showMessage('${error.message} Se borró la conexión guardada.');
+    }
+  }
 
   Uri? _serverUri() {
     final address = _addressController.text.trim();
@@ -52,7 +76,9 @@ class _ControlPageState extends State<ControlPage> {
         (uri.path.isNotEmpty && uri.path != '/') ||
         uri.hasQuery ||
         uri.hasFragment ||
-        uri.userInfo.isNotEmpty) {
+        uri.userInfo.isNotEmpty ||
+        !uri.hasPort ||
+        InternetAddress.tryParse(uri.host)?.type != InternetAddressType.IPv4) {
       return null;
     }
     return uri;
@@ -71,6 +97,9 @@ class _ControlPageState extends State<ControlPage> {
       _showMessage('Ingresa el token que aparece en pc_agent/config.json.');
       return;
     }
+    await _storage.saveConnection(
+      PcConnection(ip: server.host, port: server.port, token: token),
+    );
 
     await _channel?.sink.close();
     final channel = IOWebSocketChannel.connect(
@@ -104,6 +133,17 @@ class _ControlPageState extends State<ControlPage> {
         _showMessage('No se pudo conectar con el PC: $error');
       }
     }
+  }
+
+  Future<void> _scanQr() async {
+    final connection = await Navigator.of(context).push<PcConnection>(
+      MaterialPageRoute(builder: (_) => const QrScannerScreen()),
+    );
+    if (!mounted || connection == null) return;
+
+    _addressController.text = connection.address;
+    _tokenController.text = connection.token;
+    await _connect();
   }
 
   Stream<Map<String, dynamic>> _watchStats(WebSocketChannel channel) {
@@ -219,6 +259,12 @@ class _ControlPageState extends State<ControlPage> {
                 border: OutlineInputBorder(),
               ),
               onSubmitted: (_) => _connect(),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _scanQr,
+              icon: const Icon(Icons.qr_code_scanner),
+              label: const Text('Escanear QR'),
             ),
             const SizedBox(height: 12),
             TextField(
