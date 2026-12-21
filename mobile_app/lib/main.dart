@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:web_socket_channel/io.dart';
 
+import 'core/services/biometric_auth_service.dart';
 import 'core/services/api_service.dart';
 import 'core/services/storage_service.dart';
 import 'models/app_item.dart';
@@ -61,6 +62,7 @@ class _ControlPageState extends State<ControlPage> {
   final _addressController = TextEditingController();
   final _tokenController = TextEditingController();
   final _storage = StorageService();
+  final _biometricAuth = BiometricAuthService();
   WebSocketChannel? _channel;
   Stream<Map<String, dynamic>>? _statsStream;
   String _status = 'Desconectado';
@@ -148,6 +150,15 @@ class _ControlPageState extends State<ControlPage> {
       () => _requireApi().sendPower(action),
       successMessage: 'Acción de energía enviada.',
     );
+  }
+
+  Future<bool> _authorizeCriticalAction() async {
+    try {
+      return await _biometricAuth.authorizeCriticalAction();
+    } on BiometricAuthException catch (error) {
+      _showMessage(error.message);
+      return false;
+    }
   }
 
   Future<void> _runAction(
@@ -303,7 +314,10 @@ class _ControlPageState extends State<ControlPage> {
         connectionStatus: _status,
       ),
       MediaScreen(onAction: _sendMedia),
-      EnergyScreen(onAction: _sendPower),
+      EnergyScreen(
+        onAction: _sendPower,
+        authorizeCriticalAction: _authorizeCriticalAction,
+      ),
       SettingsScreen(
         addressController: _addressController,
         tokenController: _tokenController,

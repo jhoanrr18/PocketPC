@@ -1,6 +1,9 @@
+import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 
-class DashboardScreen extends StatelessWidget {
+import '../models/stats_history.dart';
+
+class DashboardScreen extends StatefulWidget {
   const DashboardScreen({
     required this.stream,
     required this.status,
@@ -10,7 +13,44 @@ class DashboardScreen extends StatelessWidget {
   final Stream<Map<String, dynamic>>? stream;
   final String status;
 
+  @override
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends State<DashboardScreen> {
+  final _history = StatsHistory(maxPoints: 60);
+  Stream<Map<String, dynamic>>? _historyStream;
+
   double _number(dynamic value) => value is num ? value.toDouble() : 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _historyStream = _trackHistory(widget.stream);
+  }
+
+  @override
+  void didUpdateWidget(covariant DashboardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.stream, widget.stream)) {
+      _history.clear();
+      _historyStream = _trackHistory(widget.stream);
+    }
+  }
+
+  Stream<Map<String, dynamic>>? _trackHistory(
+    Stream<Map<String, dynamic>>? source,
+  ) {
+    if (source == null) return null;
+    return source.map((stats) {
+      final ram = stats['ram'];
+      _history.add(
+        cpu: _number(stats['cpu']),
+        ram: _number(ram is Map ? ram['porcentaje'] : null),
+      );
+      return stats;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -18,15 +58,15 @@ class DashboardScreen extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       children: [
         Text(
-          'Estado del PC · $status',
+          'Estado del PC · ${widget.status}',
           style: Theme.of(context).textTheme.titleLarge,
         ),
         const SizedBox(height: 12),
-        if (stream == null)
+        if (_historyStream == null)
           const _EmptyStats()
         else
           StreamBuilder<Map<String, dynamic>>(
-            stream: stream,
+            stream: _historyStream,
             builder: (context, snapshot) {
               if (snapshot.hasError) {
                 return _EmptyStats(
@@ -43,60 +83,162 @@ class DashboardScreen extends StatelessWidget {
               final disk = stats['disco'] is Map
                   ? Map<String, dynamic>.from(stats['disco'] as Map)
                   : <String, dynamic>{};
-              return LayoutBuilder(
-                builder: (context, constraints) {
-                  final columns = constraints.maxWidth >= 900
-                      ? 4
-                      : constraints.maxWidth >= 600
-                      ? 3
-                      : 2;
-                  return GridView.count(
-                    crossAxisCount: columns,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
-                    childAspectRatio: 1.55,
-                    children: [
-                      _MetricCard(
-                        title: 'CPU',
-                        icon: Icons.memory,
-                        percentage: _number(stats['cpu']),
-                      ),
-                      _MetricCard(
-                        title: 'RAM',
-                        icon: Icons.storage,
-                        percentage: _number(ram['porcentaje']),
-                        details:
-                            '${_number(ram['usada_gb']).toStringAsFixed(2)} / ${_number(ram['total_gb']).toStringAsFixed(2)} GB',
-                      ),
-                      _MetricCard(
-                        title: 'Hilos',
-                        icon: Icons.account_tree,
-                        details: '${stats['hilos_activos'] ?? '--'} activos',
-                      ),
-                      _MetricCard(
-                        title: 'Disco',
-                        icon: Icons.disc_full,
-                        percentage: _number(disk['porcentaje']),
-                        details:
-                            '${_number(disk['usado_gb']).toStringAsFixed(2)} / ${_number(disk['total_gb']).toStringAsFixed(2)} GB',
-                      ),
-                    ],
-                  );
-                },
+              return Column(
+                children: [
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final columns = constraints.maxWidth >= 900
+                          ? 4
+                          : constraints.maxWidth >= 600
+                          ? 3
+                          : 2;
+                      return GridView.count(
+                        crossAxisCount: columns,
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        crossAxisSpacing: 12,
+                        mainAxisSpacing: 12,
+                        childAspectRatio: 1.55,
+                        children: [
+                          _MetricCard(
+                            title: 'CPU',
+                            icon: Icons.memory,
+                            percentage: _number(stats['cpu']),
+                          ),
+                          _MetricCard(
+                            title: 'RAM',
+                            icon: Icons.storage,
+                            percentage: _number(ram['porcentaje']),
+                            details:
+                                '${_number(ram['usada_gb']).toStringAsFixed(2)} / ${_number(ram['total_gb']).toStringAsFixed(2)} GB',
+                          ),
+                          _MetricCard(
+                            title: 'Hilos',
+                            icon: Icons.account_tree,
+                            details:
+                                '${stats['hilos_activos'] ?? '--'} activos',
+                          ),
+                          _MetricCard(
+                            title: 'Disco',
+                            icon: Icons.disc_full,
+                            percentage: _number(disk['porcentaje']),
+                            details:
+                                '${_number(disk['usado_gb']).toStringAsFixed(2)} / ${_number(disk['total_gb']).toStringAsFixed(2)} GB',
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 20),
+                  _HistoryChart(points: _history.points),
+                ],
               );
             },
           ),
-        const SizedBox(height: 20),
-        const Card(
-          child: Padding(
-            padding: EdgeInsets.all(16),
-            child: Text(
-              'El historial de gráficas se añadirá en una siguiente etapa.',
+      ],
+    );
+  }
+}
+
+class _HistoryChart extends StatelessWidget {
+  const _HistoryChart({required this.points});
+
+  final List<StatsPoint> points;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'CPU y RAM · últimos 60 segundos',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-          ),
+            const SizedBox(height: 16),
+            if (points.length < 2)
+              const SizedBox(
+                height: 180,
+                child: Center(child: Text('Recopilando muestras...')),
+              )
+            else
+              SizedBox(
+                height: 180,
+                child: LineChart(
+                  LineChartData(
+                    minX: 0,
+                    maxX: (points.length - 1).toDouble(),
+                    minY: 0,
+                    maxY: 100,
+                    gridData: const FlGridData(
+                      show: true,
+                      drawVerticalLine: false,
+                    ),
+                    titlesData: const FlTitlesData(show: false),
+                    borderData: FlBorderData(show: false),
+                    lineBarsData: [
+                      _line(points, (point) => point.cpu, Colors.blueAccent),
+                      _line(points, (point) => point.ram, Colors.orangeAccent),
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(height: 8),
+            const Wrap(
+              spacing: 16,
+              children: [
+                _Legend(color: Colors.blueAccent, label: 'CPU'),
+                _Legend(color: Colors.orangeAccent, label: 'RAM'),
+              ],
+            ),
+          ],
         ),
+      ),
+    );
+  }
+
+  LineChartBarData _line(
+    List<StatsPoint> samples,
+    double Function(StatsPoint) value,
+    Color color,
+  ) {
+    return LineChartBarData(
+      spots: [
+        for (var index = 0; index < samples.length; index++)
+          FlSpot(
+            index.toDouble(),
+            value(samples[index]).clamp(0, 100).toDouble(),
+          ),
+      ],
+      isCurved: true,
+      color: color,
+      barWidth: 2,
+      dotData: const FlDotData(show: false),
+      belowBarData: BarAreaData(show: false),
+    );
+  }
+}
+
+class _Legend extends StatelessWidget {
+  const _Legend({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Text(label),
       ],
     );
   }

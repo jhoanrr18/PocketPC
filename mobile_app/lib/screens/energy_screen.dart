@@ -1,9 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
 class EnergyScreen extends StatelessWidget {
-  const EnergyScreen({required this.onAction, super.key});
+  const EnergyScreen({
+    required this.onAction,
+    required this.authorizeCriticalAction,
+    super.key,
+  });
 
   final Future<void> Function(String action) onAction;
+  final Future<bool> Function() authorizeCriticalAction;
 
   Future<void> _confirm(
     BuildContext context,
@@ -29,7 +34,9 @@ class EnergyScreen extends StatelessWidget {
         ],
       ),
     );
-    if (confirmed == true) await onAction(action);
+    if (confirmed == true && await authorizeCriticalAction()) {
+      await onAction(action);
+    }
   }
 
   @override

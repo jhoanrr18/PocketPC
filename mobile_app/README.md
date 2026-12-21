@@ -29,9 +29,13 @@ anchas; incluye Dashboard, Lanzador, Multimedia, Energía y Ajustes.
    reiniciar o apagar el PC. Reinicio y apagado requieren confirmación.
 
 El agente debe estar ejecutándose para usar las estadísticas y los controles.
-La conexión guardada usa `shared_preferences`; protege el teléfono con bloqueo
-de pantalla, ya que el token se almacena en el espacio privado de la app, no en
-un almacén cifrado.
+La IP y el puerto se guardan en `shared_preferences`; el token se guarda cifrado
+con `flutter_secure_storage` y las instalaciones previas migran el token al
+cargar la conexión. Apagado y reinicio solicitan autenticación local cuando el
+dispositivo la admite; si no hay credenciales locales, se conserva la
+confirmación de la app.
+El Dashboard mantiene una gráfica en vivo de los últimos 60 segundos de CPU y
+RAM.
 La API no ofrece una terminal remota ni ejecuta comandos arbitrarios.
 El catálogo dinámico solo admite ejecutables `.exe`; no acepta scripts `.bat`,
 `.ps1`, `.py` ni comandos de shell. Las acciones de apagado y reinicio se
