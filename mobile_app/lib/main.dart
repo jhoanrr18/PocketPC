@@ -1,14 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
-import 'package:web_socket_channel/io.dart';
 
 import 'core/services/biometric_auth_service.dart';
 import 'core/services/api_service.dart';
 import 'core/services/storage_service.dart';
+import 'core/services/web_socket_connector.dart';
 import 'models/app_item.dart';
 import 'models/pc_connection.dart';
 import 'screens/dashboard_screen.dart';
@@ -100,7 +99,7 @@ class _ControlPageState extends State<ControlPage> {
         uri.hasFragment ||
         uri.userInfo.isNotEmpty ||
         !uri.hasPort ||
-        InternetAddress.tryParse(uri.host)?.type != InternetAddressType.IPv4) {
+        !PcConnection.isValidIpv4(uri.host)) {
       return null;
     }
     return uri;
@@ -117,6 +116,8 @@ class _ControlPageState extends State<ControlPage> {
 
   Future<List<AppItem>> _loadApps() => _requireApi().getApps();
 
+  Future<List<AppItem>> _discoverApps() => _requireApi().discoverApps();
+
   Future<void> _openApp(String id) async {
     await _runAction(
       () => _requireApi().openApp(id),
@@ -124,12 +125,8 @@ class _ControlPageState extends State<ControlPage> {
     );
   }
 
-  Future<void> _addApp(String name, String path) async {
-    await _runAction(
-      () => _requireApi().addApp(name: name, path: path),
-      successMessage: 'Aplicación agregada.',
-    );
-  }
+  Future<void> _addApp(String name, String path, String type) =>
+      _requireApi().addApp(name: name, path: path, type: type);
 
   Future<void> _deleteApp(String id) async {
     await _runAction(
@@ -193,12 +190,12 @@ class _ControlPageState extends State<ControlPage> {
     );
 
     await _channel?.sink.close();
-    final channel = IOWebSocketChannel.connect(
+    final channel = connectWebSocket(
       server.replace(
         scheme: server.scheme == 'https' ? 'wss' : 'ws',
         path: '/ws/stats',
       ),
-      headers: {'X-Token': token},
+      token,
     );
     setState(() {
       _channel = channel;
@@ -308,6 +305,7 @@ class _ControlPageState extends State<ControlPage> {
       DashboardScreen(stream: _statsStream, status: _status),
       LauncherScreen(
         loadApps: _loadApps,
+        discoverApps: _discoverApps,
         openApp: _openApp,
         addApp: _addApp,
         deleteApp: _deleteApp,

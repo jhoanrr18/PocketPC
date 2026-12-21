@@ -2,10 +2,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/services/api_service.dart';
 import '../models/app_item.dart';
+import 'add_app_sheet.dart';
 
 class LauncherScreen extends StatefulWidget {
   const LauncherScreen({
     required this.loadApps,
+    required this.discoverApps,
     required this.openApp,
     required this.addApp,
     required this.deleteApp,
@@ -14,8 +16,9 @@ class LauncherScreen extends StatefulWidget {
   });
 
   final Future<List<AppItem>> Function() loadApps;
+  final Future<List<AppItem>> Function() discoverApps;
   final Future<void> Function(String id) openApp;
-  final Future<void> Function(String name, String path) addApp;
+  final Future<void> Function(String name, String path, String type) addApp;
   final Future<void> Function(String id) deleteApp;
   final String connectionStatus;
 
@@ -57,52 +60,112 @@ class _LauncherScreenState extends State<LauncherScreen> {
     }
   }
 
-  Future<void> _addApp() async {
+  Future<void> _showAddApps() async {
+    final result = await showModalBottomSheet<AddAppSheetResult>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.9,
+        minChildSize: 0.5,
+        maxChildSize: 0.95,
+        builder: (context, scrollController) => AddAppSheet(
+          discoverApps: widget.discoverApps,
+          addApp: (app) => widget.addApp(app.name, app.path, app.type),
+          scrollController: scrollController,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (result == AddAppSheetResult.added) {
+      await _refresh();
+    } else if (result == AddAppSheetResult.manual) {
+      await _addManualApp();
+    }
+  }
+
+  Future<void> _addManualApp() async {
     final nameController = TextEditingController();
     final pathController = TextEditingController();
+    var selectedType = 'app';
     final shouldSave = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Agregar aplicación'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameController,
-              decoration: const InputDecoration(labelText: 'Nombre'),
-            ),
-            TextField(
-              controller: pathController,
-              decoration: const InputDecoration(
-                labelText: 'Ruta al ejecutable .exe',
-                hintText: r'C:\Program Files\App\app.exe',
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Agregar manualmente'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: selectedType,
+                decoration: const InputDecoration(labelText: 'Tipo'),
+                items: const [
+                  DropdownMenuItem(
+                    value: 'app',
+                    child: Text('Aplicación (.exe)'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'script',
+                    child: Text('Script aprobado'),
+                  ),
+                ],
+                onChanged: (value) {
+                  if (value != null) {
+                    setDialogState(() => selectedType = value);
+                  }
+                },
               ),
+              TextField(
+                controller: nameController,
+                decoration: const InputDecoration(labelText: 'Nombre'),
+              ),
+              TextField(
+                controller: pathController,
+                decoration: InputDecoration(
+                  labelText: selectedType == 'script'
+                      ? 'Ruta dentro de pc_agent/scripts'
+                      : 'Ruta al ejecutable .exe',
+                  hintText: selectedType == 'script'
+                      ? r'C:\...\scripts\backup.py'
+                      : r'C:\Program Files\App\app.exe',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Guardar'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Guardar'),
-          ),
-        ],
       ),
     );
     final name = nameController.text.trim();
     final path = pathController.text.trim();
+    final type = selectedType;
     nameController.dispose();
     pathController.dispose();
     if (shouldSave != true) return;
-    if (name.isEmpty || !path.toLowerCase().endsWith('.exe')) {
-      setState(() => _error = 'Indica un nombre y una ruta .exe válida.');
+    final lowerPath = path.toLowerCase();
+    final validPath = type == 'app'
+        ? lowerPath.endsWith('.exe')
+        : ['.py', '.bat', '.ps1'].any(lowerPath.endsWith);
+    if (name.isEmpty || !validPath) {
+      setState(
+        () => _error = type == 'app'
+            ? 'Indica un nombre y una ruta .exe válida.'
+            : 'Indica un nombre y una ruta .py, .bat o .ps1 válida.',
+      );
       return;
     }
     try {
-      await widget.addApp(name, path);
+      await widget.addApp(name, path, type);
       await _refresh();
     } on ApiException catch (error) {
       if (mounted) setState(() => _error = error.message);
@@ -115,7 +178,7 @@ class _LauncherScreenState extends State<LauncherScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Eliminar aplicación'),
+        title: const Text('Eliminar del Lanzador'),
         content: Text('¿Eliminar ${app.name} del catálogo?'),
         actions: [
           TextButton(
@@ -159,8 +222,8 @@ class _LauncherScreenState extends State<LauncherScreen> {
               icon: const Icon(Icons.refresh),
             ),
             IconButton(
-              onPressed: _addApp,
-              tooltip: 'Agregar aplicación',
+              onPressed: _showAddApps,
+              tooltip: 'Descubrir y agregar',
               icon: const Icon(Icons.add),
             ),
           ],
@@ -182,26 +245,24 @@ class _LauncherScreenState extends State<LauncherScreen> {
         else
           LayoutBuilder(
             builder: (context, constraints) {
-              final columns = constraints.maxWidth >= 900
-                  ? 4
-                  : constraints.maxWidth >= 600
-                  ? 3
-                  : 2;
               return GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 itemCount: _apps.length,
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: columns,
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 180,
                   crossAxisSpacing: 12,
                   mainAxisSpacing: 12,
-                  childAspectRatio: 1.3,
+                  mainAxisExtent: 150,
                 ),
                 itemBuilder: (context, index) {
                   final app = _apps[index];
                   return Card(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
                     child: InkWell(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(16),
                       onTap: () async {
                         try {
                           await widget.openApp(app.id);
@@ -213,13 +274,33 @@ class _LauncherScreenState extends State<LauncherScreen> {
                       },
                       onLongPress: () => _removeApp(app),
                       child: Padding(
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.all(14),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            const Icon(Icons.apps, size: 32),
-                            const SizedBox(height: 8),
-                            Text(app.name, textAlign: TextAlign.center),
+                            Icon(
+                              app.type == 'script'
+                                  ? Icons.code
+                                  : Icons.apps_outlined,
+                              size: 36,
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              app.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              app.type == 'script' ? 'SCRIPT' : 'APP',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary,
+                                  ),
+                            ),
                           ],
                         ),
                       ),

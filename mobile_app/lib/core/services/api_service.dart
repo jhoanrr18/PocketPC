@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -23,9 +22,13 @@ class ApiService {
 
   Map<String, String> get _headers => {'X-Token': token};
 
-  Future<List<AppItem>> getApps() async {
+  Future<List<AppItem>> getApps() => _getApps('/apps');
+
+  Future<List<AppItem>> discoverApps() => _getApps('/discover');
+
+  Future<List<AppItem>> _getApps(String path) async {
     final response = await _request(
-      () => http.get(baseUri.replace(path: '/apps'), headers: _headers),
+      () => http.get(baseUri.replace(path: path), headers: _headers),
     );
     final data = _decodeResponse(response);
     if (data is! List) {
@@ -45,8 +48,17 @@ class ApiService {
     await _post('/action/open', {'app': id});
   }
 
-  Future<void> addApp({required String name, required String path}) async {
-    await _post('/apps', {'name': name, 'path': path});
+  Future<void> addApp({
+    required String name,
+    required String path,
+    String type = 'app',
+  }) async {
+    await _post('/apps', {
+      'name': name,
+      'path': path,
+      'type': type,
+      if (type == 'script') 'script_approved': true,
+    });
   }
 
   Future<void> deleteApp(String id) async {
@@ -64,7 +76,7 @@ class ApiService {
     await _post('/action/power', {'action': action});
   }
 
-  Future<void> _post(String path, Map<String, String> body) async {
+  Future<void> _post(String path, Map<String, dynamic> body) async {
     final response = await _request(
       () => http.post(
         baseUri.replace(path: path),
@@ -82,8 +94,6 @@ class ApiService {
       return await request().timeout(const Duration(seconds: 5));
     } on TimeoutException {
       throw const ApiException('El PC tardó demasiado en responder.');
-    } on SocketException catch (error) {
-      throw ApiException('No se pudo contactar con el PC: ${error.message}');
     } on http.ClientException catch (error) {
       throw ApiException('Error de comunicación: ${error.message}');
     }

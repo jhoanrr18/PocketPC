@@ -36,7 +36,47 @@ dispositivo la admite; si no hay credenciales locales, se conserva la
 confirmación de la app.
 El Dashboard mantiene una gráfica en vivo de los últimos 60 segundos de CPU y
 RAM.
-La API no ofrece una terminal remota ni ejecuta comandos arbitrarios.
-El catálogo dinámico solo admite ejecutables `.exe`; no acepta scripts `.bat`,
-`.ps1`, `.py` ni comandos de shell. Las acciones de apagado y reinicio se
-programan con 30 segundos de espera para permitir cancelarlas.
+La API no ofrece una terminal remota ni acepta comandos o argumentos libres.
+El catálogo descubre ejecutables `.exe` de accesos directos del menú Inicio.
+También permite scripts `.py`, `.bat` y `.ps1` solo desde `pc_agent/scripts/`;
+agregarlos desde el selector requiere aprobación explícita. Los scripts se
+ejecutan sin argumentos, y el backend rechaza rutas fuera de esa carpeta.
+Las acciones de apagado y reinicio se programan con 30 segundos de espera para
+permitir cancelarlas.
+
+## Vista previa en Flutter Web
+
+Inicia el agente como arriba y, desde esta carpeta, ejecuta:
+
+```powershell
+flutter run -d web-server --web-hostname 0.0.0.0 --web-port 8080
+```
+
+Abre `http://<IPv4-local-del-PC>:8080` en un dispositivo conectado a la misma
+red. El agente permite solicitudes HTTP solo desde `localhost` y direcciones
+IPv4 privadas en el puerto 8080. El WebSocket comprueba el origen del navegador
+y autentica con el token en un subprotocolo, no en la URL.
+
+En Web, ingresa manualmente la dirección y el token. El escaneo por cámara
+requiere un contexto seguro, no disponible normalmente al abrir una dirección
+HTTP de la red local. El token de Web se conserva solo en memoria y debe
+ingresarse de nuevo tras recargar la página. La vista previa Web no ofrece
+autenticación biométrica; utiliza la app Android para esas funciones.
+
+## Empaquetar el agente para Windows
+
+Desde `pc_agent`, ejecuta:
+
+```powershell
+.\build.ps1
+```
+
+El script crea un entorno virtual aislado e instala las dependencias de
+compilación.
+El ejecutable se genera en `pc_agent/dist/PocketPCAgent.exe`. Al abrirlo se
+mantiene una ventana de consola para mostrar el QR y los registros. La primera
+ejecución crea `config.json` y `apps.json` junto al ejecutable; conserva ambos
+archivos en una carpeta con permisos de escritura y no compartas `config.json`,
+porque contiene el token de acceso. El icono de bandeja queda pendiente.
+Los scripts aprobados deben copiarse a `pc_agent/scripts/` en modo desarrollo
+o a `dist/scripts/` junto al `.exe` empaquetado.

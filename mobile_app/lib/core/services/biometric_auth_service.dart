@@ -1,4 +1,5 @@
 import 'package:local_auth/local_auth.dart';
+import 'package:flutter/foundation.dart';
 
 abstract interface class DeviceAuthenticator {
   Future<bool> isDeviceSupported();
@@ -18,6 +19,7 @@ class BiometricAuthService {
   final DeviceAuthenticator _authenticator;
 
   Future<bool> authorizeCriticalAction() async {
+    if (kIsWeb) return true;
     try {
       if (!await _authenticator.isDeviceSupported()) return true;
       return await _authenticator.authenticate();

@@ -49,6 +49,12 @@ void main() {
     );
     expect(
       () => PcConnection.fromQrPayload(
+        '{"ip":"192.168.1.999","port":8000,"token":"$_token"}',
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => PcConnection.fromQrPayload(
         '{"ip":"192.168.1.15","port":70000,"token":"$_token"}',
       ),
       throwsFormatException,

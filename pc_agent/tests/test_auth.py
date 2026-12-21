@@ -27,6 +27,32 @@ class TokenAuthTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("cpu", response.json())
 
+    def test_cors_allows_private_flutter_web_origin(self):
+        response = self.client.options(
+            "/stats",
+            headers={
+                "Origin": "http://192.168.1.15:8080",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "x-token",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.headers["access-control-allow-origin"],
+            "http://192.168.1.15:8080",
+        )
+
+    def test_cors_rejects_non_lan_origin(self):
+        response = self.client.options(
+            "/stats",
+            headers={
+                "Origin": "https://example.com:8080",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("access-control-allow-origin", response.headers)
+
     def test_websocket_rejects_missing_token(self):
         with self.assertRaises(WebSocketDisconnect) as error:
             with self.client.websocket_connect("/ws/stats"):
@@ -40,6 +66,27 @@ class TokenAuthTests(unittest.TestCase):
         ) as websocket:
             stats = websocket.receive_json()
         self.assertIn("cpu", stats)
+
+    def test_websocket_accepts_token_subprotocol_for_browser(self):
+        with self.client.websocket_connect(
+            "/ws/stats",
+            subprotocols=["pocketpc", f"pocketpc-auth.{SETTINGS['token']}"],
+        ) as websocket:
+            stats = websocket.receive_json()
+            self.assertEqual(websocket.accepted_subprotocol, "pocketpc")
+        self.assertIn("cpu", stats)
+
+    def test_websocket_rejects_non_lan_origin(self):
+        with self.assertRaises(WebSocketDisconnect) as error:
+            with self.client.websocket_connect(
+                "/ws/stats",
+                headers={
+                    "Origin": "https://example.com:8080",
+                    "X-Token": SETTINGS["token"],
+                },
+            ):
+                pass
+        self.assertEqual(error.exception.code, 1008)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -34,7 +33,9 @@ class StorageService {
   static const _legacyTokenKey = 'pc_token';
 
   StorageService({SecureTokenStore? secureTokenStore})
-    : _secureTokenStore = secureTokenStore ?? const FlutterSecureTokenStore();
+    : _secureTokenStore =
+          secureTokenStore ??
+          (kIsWeb ? _InMemoryTokenStore() : const FlutterSecureTokenStore());
 
   final SecureTokenStore _secureTokenStore;
 
@@ -64,7 +65,7 @@ class StorageService {
       throw const FormatException('La conexión guardada está incompleta.');
     }
 
-    if (InternetAddress.tryParse(ip)?.type != InternetAddressType.IPv4 ||
+    if (!PcConnection.isValidIpv4(ip) ||
         port < 1 ||
         port > 65535 ||
         token.length < 32) {
@@ -79,5 +80,22 @@ class StorageService {
     await preferences.remove(_portKey);
     await preferences.remove(_legacyTokenKey);
     await _secureTokenStore.deleteToken();
+  }
+}
+
+class _InMemoryTokenStore implements SecureTokenStore {
+  static String? _token;
+
+  @override
+  Future<String?> readToken() async => _token;
+
+  @override
+  Future<void> writeToken(String token) async {
+    _token = token;
+  }
+
+  @override
+  Future<void> deleteToken() async {
+    _token = null;
   }
 }
