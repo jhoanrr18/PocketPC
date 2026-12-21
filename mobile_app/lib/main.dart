@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
+import 'package:web_socket_channel/io.dart';
 
 void main() {
   runApp(const PocketPcApp());
@@ -35,6 +36,7 @@ class ControlPage extends StatefulWidget {
 
 class _ControlPageState extends State<ControlPage> {
   final _addressController = TextEditingController();
+  final _tokenController = TextEditingController();
   WebSocketChannel? _channel;
   Stream<Map<String, dynamic>>? _statsStream;
   String _status = 'Desconectado';
@@ -64,13 +66,19 @@ class _ControlPageState extends State<ControlPage> {
       );
       return;
     }
+    final token = _tokenController.text.trim();
+    if (token.isEmpty) {
+      _showMessage('Ingresa el token que aparece en pc_agent/config.json.');
+      return;
+    }
 
     await _channel?.sink.close();
-    final channel = WebSocketChannel.connect(
+    final channel = IOWebSocketChannel.connect(
       server.replace(
         scheme: server.scheme == 'https' ? 'wss' : 'ws',
         path: '/ws/stats',
       ),
+      headers: {'X-Token': token},
     );
     setState(() {
       _channel = channel;
@@ -140,12 +148,17 @@ class _ControlPageState extends State<ControlPage> {
       _showMessage('Ingresa primero la dirección del PC.');
       return;
     }
+    final token = _tokenController.text.trim();
+    if (token.isEmpty) {
+      _showMessage('Ingresa primero el token del PC.');
+      return;
+    }
 
     try {
       final response = await http
           .post(
             server.replace(path: path),
-            headers: const {'Content-Type': 'application/json'},
+            headers: {'Content-Type': 'application/json', 'X-Token': token},
             body: jsonEncode(body),
           )
           .timeout(const Duration(seconds: 5));
@@ -183,6 +196,7 @@ class _ControlPageState extends State<ControlPage> {
   @override
   void dispose() {
     _addressController.dispose();
+    _tokenController.dispose();
     _channel?.sink.close();
     super.dispose();
   }
@@ -202,6 +216,16 @@ class _ControlPageState extends State<ControlPage> {
               decoration: const InputDecoration(
                 labelText: 'Dirección del PC',
                 hintText: '192.168.1.15:8000',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => _connect(),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _tokenController,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Token de seguridad',
                 border: OutlineInputBorder(),
               ),
               onSubmitted: (_) => _connect(),

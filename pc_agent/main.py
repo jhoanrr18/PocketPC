@@ -1,15 +1,71 @@
 import asyncio
-import os
 import ctypes
+import json
 import logging
+import os
+import secrets
 import subprocess
+from pathlib import Path
 
 import psutil
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 app = FastAPI(title="Pocket PC - Control del computador")
 logger = logging.getLogger(__name__)
+
+CONFIG_PATH = Path(__file__).with_name("config.json")
+
+
+def _load_settings():
+    try:
+        settings = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        settings = {}
+    except json.JSONDecodeError as error:
+        raise RuntimeError(f"Invalid JSON in {CONFIG_PATH}") from error
+
+    if not isinstance(settings, dict):
+        raise RuntimeError(f"{CONFIG_PATH} must contain a JSON object")
+
+    changed = False
+    token = settings.get("token")
+    if token is None:
+        settings["token"] = secrets.token_urlsafe(32)
+        changed = True
+    elif not isinstance(token, str) or len(token) < 32:
+        raise RuntimeError("The token in config.json must be at least 32 characters")
+
+    if "host" not in settings or "port" not in settings:
+        changed = True
+    host = settings.get("host", "0.0.0.0")
+    if not isinstance(host, str) or not host.strip():
+        raise RuntimeError("The host in config.json must be a non-empty string")
+    settings["host"] = host
+
+    port = settings.get("port", 8000)
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise RuntimeError("The port in config.json must be between 1 and 65535")
+    settings["port"] = port
+    if changed:
+        CONFIG_PATH.write_text(
+            json.dumps(settings, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    return settings
+
+
+SETTINGS = _load_settings()
+
+
+def require_token(x_token: str | None = Header(default=None, alias="X-Token")):
+    if not x_token or not secrets.compare_digest(x_token, SETTINGS["token"]):
+        raise HTTPException(status_code=401, detail="Token inválido o ausente")
+
+
+@app.on_event("startup")
+async def log_token_location():
+    logger.info("Token de acceso almacenado localmente en %s", CONFIG_PATH)
 
 
 # Aplicaciones permitidas
@@ -52,13 +108,18 @@ def _collect_stats(cpu_interval):
     }
 
 
-@app.get("/stats")
+@app.get("/stats", dependencies=[Depends(require_token)])
 def get_stats():
     return _collect_stats(cpu_interval=0.2)
 
 
 @app.websocket("/ws/stats")
 async def websocket_stats(websocket: WebSocket):
+    token = websocket.headers.get("x-token", "")
+    if not secrets.compare_digest(token, SETTINGS["token"]):
+        await websocket.close(code=1008, reason="Token inválido o ausente")
+        return
+
     await websocket.accept()
     try:
         while True:
@@ -70,7 +131,7 @@ async def websocket_stats(websocket: WebSocket):
 
 
 # 2. ABRIR APLICACIONES
-@app.post("/action/open")
+@app.post("/action/open", dependencies=[Depends(require_token)])
 def open_app(request: OpenRequest):
     app_name = request.app.lower()
 
@@ -89,7 +150,7 @@ def open_app(request: OpenRequest):
 
 
 # 3. CONTROL MULTIMEDIA (WINDOWS)
-@app.post("/action/media")
+@app.post("/action/media", dependencies=[Depends(require_token)])
 def media_control(request: MediaRequest):
     # Códigos de teclas multimedia de Windows
     VK_MEDIA_PLAY_PAUSE = 0xB3

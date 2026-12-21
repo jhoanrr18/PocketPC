@@ -9,6 +9,7 @@ void main() {
 
     expect(find.text('Pocket PC'), findsOneWidget);
     expect(find.text('Dirección del PC'), findsOneWidget);
+    expect(find.text('Token de seguridad'), findsOneWidget);
 
     await tester.tap(find.text('Conectar'));
     await tester.pump();

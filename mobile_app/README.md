@@ -5,16 +5,20 @@ controles multimedia o solicitudes para abrir las aplicaciones permitidas.
 
 ## Ejecutar en Android
 
-1. Inicia el agente en el PC desde la raíz del repositorio:
+1. Instala las dependencias e inicia el agente desde la carpeta del PC:
 
    ```powershell
    cd pc_agent
+   python -m pip install -r requirements.txt
    uvicorn main:app --host 0.0.0.0 --port 8000
    ```
 
+   En el primer inicio se genera `pc_agent/config.json` con un token aleatorio.
+   Lee ese token localmente en el PC; no lo compartas fuera de tus dispositivos.
 2. Conecta el teléfono y el PC a la misma red local.
 3. Desde esta carpeta, ejecuta `flutter run`.
-4. En la app, ingresa la IP local del PC y el puerto `8000`, por ejemplo
-   `192.168.1.15:8000`, y toca **Conectar**.
+4. En la app, ingresa la IP local del PC, el puerto `8000` y el token; luego
+   toca **Conectar**.
 
 El agente debe estar ejecutándose para usar las estadísticas y los controles.
+La API no ofrece una terminal remota ni ejecuta comandos arbitrarios.
