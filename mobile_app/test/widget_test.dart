@@ -1,0 +1,22 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pocket_pc_mobile/main.dart';
+
+void main() {
+  testWidgets('shows connection form and validates an empty address', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const PocketPcApp());
+
+    expect(find.text('Pocket PC'), findsOneWidget);
+    expect(find.text('Dirección del PC'), findsOneWidget);
+
+    await tester.tap(find.text('Conectar'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(
+      find.text('Ingresa una dirección válida, por ejemplo 192.168.1.15:8000.'),
+      findsOneWidget,
+    );
+  });
+}

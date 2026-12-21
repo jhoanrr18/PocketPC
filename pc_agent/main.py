@@ -1,12 +1,15 @@
+import asyncio
 import os
 import ctypes
+import logging
 import subprocess
 
 import psutil
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 app = FastAPI(title="Pocket PC - Control del computador")
+logger = logging.getLogger(__name__)
 
 
 # Aplicaciones permitidas
@@ -26,13 +29,12 @@ class MediaRequest(BaseModel):
 
 
 # 1. ESTADÍSTICAS DEL COMPUTADOR
-@app.get("/stats")
-def get_stats():
+def _collect_stats(cpu_interval):
     ram = psutil.virtual_memory()
     disco = psutil.disk_usage(os.path.abspath(os.sep))
 
     return {
-        "cpu": psutil.cpu_percent(interval=0.2),
+        "cpu": psutil.cpu_percent(interval=cpu_interval),
         "ram": {
             "porcentaje": ram.percent,
             "usada_gb": round(ram.used / (1024 ** 3), 2),
@@ -48,6 +50,23 @@ def get_stats():
             "total_gb": round(disco.total / (1024 ** 3), 2),
         },
     }
+
+
+@app.get("/stats")
+def get_stats():
+    return _collect_stats(cpu_interval=0.2)
+
+
+@app.websocket("/ws/stats")
+async def websocket_stats(websocket: WebSocket):
+    await websocket.accept()
+    try:
+        while True:
+            data = await asyncio.to_thread(_collect_stats, None)
+            await websocket.send_json(data)
+            await asyncio.sleep(1)
+    except WebSocketDisconnect:
+        logger.info("Cliente móvil desconectado")
 
 
 # 2. ABRIR APLICACIONES
@@ -75,11 +94,19 @@ def media_control(request: MediaRequest):
     # Códigos de teclas multimedia de Windows
     VK_MEDIA_PLAY_PAUSE = 0xB3
     VK_VOLUME_UP = 0xAF
+    VK_VOLUME_DOWN = 0xAE
+    VK_VOLUME_MUTE = 0xAD
+    VK_MEDIA_NEXT_TRACK = 0xB0
+    VK_MEDIA_PREV_TRACK = 0xB1
     KEYEVENTF_KEYUP = 0x0002
 
     keys = {
         "play_pause": VK_MEDIA_PLAY_PAUSE,
         "volume_up": VK_VOLUME_UP,
+        "volume_down": VK_VOLUME_DOWN,
+        "volume_mute": VK_VOLUME_MUTE,
+        "next_track": VK_MEDIA_NEXT_TRACK,
+        "prev_track": VK_MEDIA_PREV_TRACK,
     }
 
     if request.action not in keys:
