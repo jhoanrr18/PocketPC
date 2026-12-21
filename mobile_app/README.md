@@ -14,7 +14,9 @@ controles multimedia o solicitudes para abrir las aplicaciones permitidas.
    ```
 
    En el primer inicio se genera `pc_agent/config.json` con un token aleatorio.
-   Lee ese token localmente en el PC; no lo compartas fuera de tus dispositivos.
+   En una terminal interactiva, el agente muestra un QR por cada IPv4 local;
+   escanéalo desde Pocket PC. El QR contiene el token: compártelo solo con tus
+   dispositivos de confianza.
 2. Conecta el teléfono y el PC a la misma red local.
 3. Desde esta carpeta, ejecuta `flutter run`.
 4. En la app, ingresa la IP local del PC, el puerto `8000` y el token; luego

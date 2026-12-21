@@ -5,12 +5,15 @@ import logging
 import os
 import secrets
 import shutil
+import socket
 import subprocess
+import sys
 import threading
 import uuid
 from pathlib import Path
 
 import psutil
+import qrcode
 from fastapi import (
     Depends,
     FastAPI,
@@ -78,6 +81,46 @@ def require_token(x_token: str | None = Header(default=None, alias="X-Token")):
 @app.on_event("startup")
 async def log_token_location():
     logger.info("Token de acceso almacenado localmente en %s", CONFIG_PATH)
+    print_pairing_qr()
+
+
+def _local_ipv4_addresses():
+    addresses = {
+        address.address
+        for interface_addresses in psutil.net_if_addrs().values()
+        for address in interface_addresses
+        if address.family == socket.AF_INET
+        and not address.address.startswith(("127.", "169.254."))
+    }
+    return sorted(addresses)
+
+
+def _pairing_payload(ip):
+    return json.dumps(
+        {"ip": ip, "port": SETTINGS["port"], "token": SETTINGS["token"]},
+        separators=(",", ":"),
+    )
+
+
+def _pairing_qr(ip):
+    qr = qrcode.QRCode(border=2)
+    qr.add_data(_pairing_payload(ip))
+    qr.make(fit=True)
+    return qr
+
+
+def print_pairing_qr():
+    addresses = _local_ipv4_addresses()
+    if not addresses:
+        logger.warning("No se encontraron direcciones IPv4 para emparejar.")
+        return
+    if not sys.stdout.isatty():
+        logger.info("QR de emparejamiento omitido: la salida no es una terminal interactiva.")
+        return
+
+    for ip in addresses:
+        print(f"\nEscanea este QR desde Pocket PC ({ip}:{SETTINGS['port']}):")
+        _pairing_qr(ip).print_ascii(invert=True)
 
 
 # Modelos para recibir acciones
