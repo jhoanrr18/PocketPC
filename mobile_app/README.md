@@ -1,7 +1,9 @@
 # Pocket PC Mobile
 
 Aplicación Flutter para mostrar las estadísticas del PC en tiempo real y enviar
-controles multimedia o solicitudes para abrir las aplicaciones permitidas.
+controles multimedia o solicitudes para abrir las aplicaciones permitidas. La
+navegación usa una barra inferior en teléfonos y una barra lateral en pantallas
+anchas; incluye Dashboard, Lanzador, Multimedia, Energía y Ajustes.
 
 ## Ejecutar en Android
 
@@ -22,6 +24,9 @@ controles multimedia o solicitudes para abrir las aplicaciones permitidas.
 4. En la app, toca **Escanear QR**. Se guardarán la IP, el puerto y el token, y
    la app intentará conectarse automáticamente. También puedes ingresar esos
    datos manualmente y tocar **Conectar**.
+5. Usa **Lanzador** para abrir/agregar ejecutables `.exe`, **Multimedia** para
+   los controles de reproducción y **Energía** para bloquear, suspender,
+   reiniciar o apagar el PC. Reinicio y apagado requieren confirmación.
 
 El agente debe estar ejecutándose para usar las estadísticas y los controles.
 La conexión guardada usa `shared_preferences`; protege el teléfono con bloqueo

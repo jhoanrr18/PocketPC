@@ -3,13 +3,19 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:web_socket_channel/io.dart';
 
+import 'core/services/api_service.dart';
 import 'core/services/storage_service.dart';
+import 'models/app_item.dart';
 import 'models/pc_connection.dart';
+import 'screens/dashboard_screen.dart';
+import 'screens/energy_screen.dart';
+import 'screens/launcher_screen.dart';
+import 'screens/media_screen.dart';
 import 'screens/qr_scanner_screen.dart';
+import 'screens/settings_screen.dart';
 
 void main() {
   runApp(const PocketPcApp());
@@ -23,7 +29,12 @@ class PocketPcApp extends StatelessWidget {
     return MaterialApp(
       title: 'Pocket PC',
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF176B87)),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF3B82F6),
+          brightness: Brightness.dark,
+        ),
+        scaffoldBackgroundColor: const Color(0xFF0F172A),
+        cardTheme: const CardThemeData(color: Color(0xFF1E293B)),
         useMaterial3: true,
       ),
       home: const ControlPage(),
@@ -39,6 +50,14 @@ class ControlPage extends StatefulWidget {
 }
 
 class _ControlPageState extends State<ControlPage> {
+  static const _destinations = [
+    (label: 'Dashboard', icon: Icons.dashboard_outlined),
+    (label: 'Lanzador', icon: Icons.apps_outlined),
+    (label: 'Multimedia', icon: Icons.music_note_outlined),
+    (label: 'Energía', icon: Icons.power_settings_new),
+    (label: 'Ajustes', icon: Icons.settings_outlined),
+  ];
+
   final _addressController = TextEditingController();
   final _tokenController = TextEditingController();
   final _storage = StorageService();
@@ -46,6 +65,7 @@ class _ControlPageState extends State<ControlPage> {
   Stream<Map<String, dynamic>>? _statsStream;
   String _status = 'Desconectado';
   bool _connecting = false;
+  int _selectedIndex = 0;
 
   @override
   void initState() {
@@ -84,11 +104,71 @@ class _ControlPageState extends State<ControlPage> {
     return uri;
   }
 
+  ApiService _requireApi() {
+    final baseUri = _serverUri();
+    final token = _tokenController.text.trim();
+    if (baseUri == null || token.isEmpty) {
+      throw const ApiException('Configura y conecta el PC desde Ajustes.');
+    }
+    return ApiService(baseUri: baseUri, token: token);
+  }
+
+  Future<List<AppItem>> _loadApps() => _requireApi().getApps();
+
+  Future<void> _openApp(String id) async {
+    await _runAction(
+      () => _requireApi().openApp(id),
+      successMessage: 'Aplicación enviada al PC.',
+    );
+  }
+
+  Future<void> _addApp(String name, String path) async {
+    await _runAction(
+      () => _requireApi().addApp(name: name, path: path),
+      successMessage: 'Aplicación agregada.',
+    );
+  }
+
+  Future<void> _deleteApp(String id) async {
+    await _runAction(
+      () => _requireApi().deleteApp(id),
+      successMessage: 'Aplicación eliminada.',
+    );
+  }
+
+  Future<void> _sendMedia(String action) async {
+    await _runAction(
+      () => _requireApi().sendMedia(action),
+      successMessage: 'Control multimedia enviado.',
+    );
+  }
+
+  Future<void> _sendPower(String action) async {
+    await _runAction(
+      () => _requireApi().sendPower(action),
+      successMessage: 'Acción de energía enviada.',
+    );
+  }
+
+  Future<void> _runAction(
+    Future<void> Function() action, {
+    required String successMessage,
+  }) async {
+    try {
+      await action();
+      _showMessage(successMessage);
+    } on ApiException catch (error) {
+      _showMessage(error.message);
+    } on FormatException catch (error) {
+      _showMessage(error.message);
+    }
+  }
+
   Future<void> _connect() async {
     final server = _serverUri();
     if (server == null) {
       _showMessage(
-        'Ingresa una dirección válida, por ejemplo 192.168.1.15:8000.',
+        'Ingresa una dirección IPv4 y puerto válidos, por ejemplo 192.168.1.15:8000.',
       );
       return;
     }
@@ -140,10 +220,24 @@ class _ControlPageState extends State<ControlPage> {
       MaterialPageRoute(builder: (_) => const QrScannerScreen()),
     );
     if (!mounted || connection == null) return;
-
     _addressController.text = connection.address;
     _tokenController.text = connection.token;
     await _connect();
+  }
+
+  Future<void> _forgetPc() async {
+    await _channel?.sink.close();
+    await _storage.clearConnection();
+    _addressController.clear();
+    _tokenController.clear();
+    if (!mounted) return;
+    setState(() {
+      _channel = null;
+      _statsStream = null;
+      _connecting = false;
+      _status = 'Desconectado';
+    });
+    _showMessage('Se olvidó la conexión guardada.');
   }
 
   Stream<Map<String, dynamic>> _watchStats(WebSocketChannel channel) {
@@ -182,55 +276,11 @@ class _ControlPageState extends State<ControlPage> {
     );
   }
 
-  Future<void> _sendAction(String path, Map<String, String> body) async {
-    final server = _serverUri();
-    if (server == null) {
-      _showMessage('Ingresa primero la dirección del PC.');
-      return;
-    }
-    final token = _tokenController.text.trim();
-    if (token.isEmpty) {
-      _showMessage('Ingresa primero el token del PC.');
-      return;
-    }
-
-    try {
-      final response = await http
-          .post(
-            server.replace(path: path),
-            headers: {'Content-Type': 'application/json', 'X-Token': token},
-            body: jsonEncode(body),
-          )
-          .timeout(const Duration(seconds: 5));
-      final result = jsonDecode(response.body);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        final detail = result is Map ? result['detail'] : response.body;
-        throw HttpException('$detail');
-      }
-      final message = result is Map ? result['mensaje'] : null;
-      _showMessage(message?.toString() ?? 'Acción completada.');
-    } on TimeoutException {
-      _showMessage('El PC tardó demasiado en responder.');
-    } on SocketException catch (error) {
-      _showMessage('No se pudo contactar con el PC: ${error.message}');
-    } on http.ClientException catch (error) {
-      _showMessage('Error de comunicación: ${error.message}');
-    } on FormatException {
-      _showMessage('El PC devolvió una respuesta no válida.');
-    } on HttpException catch (error) {
-      _showMessage(error.message);
-    }
-  }
-
   void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  double _number(dynamic value) {
-    return value is num ? value.toDouble() : 0;
   }
 
   @override
@@ -243,234 +293,77 @@ class _ControlPageState extends State<ControlPage> {
 
   @override
   Widget build(BuildContext context) {
-    final stream = _statsStream;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Pocket PC')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            TextField(
-              controller: _addressController,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                labelText: 'Dirección del PC',
-                hintText: '192.168.1.15:8000',
-                border: OutlineInputBorder(),
-              ),
-              onSubmitted: (_) => _connect(),
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: _scanQr,
-              icon: const Icon(Icons.qr_code_scanner),
-              label: const Text('Escanear QR'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _tokenController,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Token de seguridad',
-                border: OutlineInputBorder(),
-              ),
-              onSubmitted: (_) => _connect(),
-            ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: _connecting ? null : _connect,
-              icon: Icon(_connecting ? Icons.sync : Icons.link),
-              label: Text(_connecting ? 'Conectando...' : 'Conectar'),
-            ),
-            const SizedBox(height: 8),
-            Center(
-              child: Text(
-                _status,
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-            ),
-            const SizedBox(height: 20),
-            Text(
-              'Estado del PC',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 10),
-            if (stream == null)
-              const _EmptyStats()
-            else
-              StreamBuilder<Map<String, dynamic>>(
-                stream: stream,
-                builder: (context, snapshot) {
-                  if (snapshot.hasError) {
-                    return _EmptyStats(
-                      message:
-                          'Error al recibir estadísticas: ${snapshot.error}',
-                    );
-                  }
-                  final stats = snapshot.data;
-                  if (stats == null) {
-                    return const _EmptyStats(
-                      message: 'Esperando datos del PC...',
-                    );
-                  }
-                  final ram = stats['ram'] is Map
-                      ? Map<String, dynamic>.from(stats['ram'] as Map)
-                      : <String, dynamic>{};
-                  final disk = stats['disco'] is Map
-                      ? Map<String, dynamic>.from(stats['disco'] as Map)
-                      : <String, dynamic>{};
-                  return GridView.count(
-                    crossAxisCount: 2,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    crossAxisSpacing: 10,
-                    mainAxisSpacing: 10,
-                    childAspectRatio: 1.48,
-                    children: [
-                      _MetricCard(
-                        title: 'CPU',
-                        icon: Icons.memory,
-                        percentage: _number(stats['cpu']),
-                      ),
-                      _MetricCard(
-                        title: 'RAM',
-                        icon: Icons.storage,
-                        percentage: _number(ram['porcentaje']),
-                        details:
-                            '${_number(ram['usada_gb']).toStringAsFixed(2)} / ${_number(ram['total_gb']).toStringAsFixed(2)} GB',
-                      ),
-                      _MetricCard(
-                        title: 'Hilos',
-                        icon: Icons.account_tree,
-                        details: '${stats['hilos_activos'] ?? '--'} activos',
-                      ),
-                      _MetricCard(
-                        title: 'Disco',
-                        icon: Icons.disc_full,
-                        percentage: _number(disk['porcentaje']),
-                        details:
-                            '${_number(disk['usado_gb']).toStringAsFixed(2)} / ${_number(disk['total_gb']).toStringAsFixed(2)} GB',
-                      ),
-                    ],
-                  );
-                },
-              ),
-            const SizedBox(height: 24),
-            Text('Multimedia', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _mediaButton('play_pause', 'Play / Pause', Icons.play_arrow),
-                _mediaButton('volume_up', 'Volumen +', Icons.volume_up),
-                _mediaButton('volume_down', 'Volumen -', Icons.volume_down),
-                _mediaButton('volume_mute', 'Silenciar', Icons.volume_off),
-                _mediaButton('prev_track', 'Anterior', Icons.skip_previous),
-                _mediaButton('next_track', 'Siguiente', Icons.skip_next),
-              ],
-            ),
-            const SizedBox(height: 24),
-            Text('Aplicaciones', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _appButton('calc', 'Calculadora', Icons.calculate),
-                _appButton('notepad', 'Bloc de notas', Icons.notes),
-              ],
-            ),
-          ],
-        ),
+    final screens = [
+      DashboardScreen(stream: _statsStream, status: _status),
+      LauncherScreen(
+        loadApps: _loadApps,
+        openApp: _openApp,
+        addApp: _addApp,
+        deleteApp: _deleteApp,
+        connectionStatus: _status,
       ),
-    );
-  }
-
-  Widget _mediaButton(String action, String label, IconData icon) {
-    return OutlinedButton.icon(
-      onPressed: () => _sendAction('/action/media', {'action': action}),
-      icon: Icon(icon),
-      label: Text(label),
-    );
-  }
-
-  Widget _appButton(String app, String label, IconData icon) {
-    return OutlinedButton.icon(
-      onPressed: () => _sendAction('/action/open', {'app': app}),
-      icon: Icon(icon),
-      label: Text(label),
-    );
-  }
-}
-
-class _EmptyStats extends StatelessWidget {
-  const _EmptyStats({
-    this.message = 'Conéctate al PC para ver sus estadísticas.',
-  });
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Center(child: Text(message, textAlign: TextAlign.center)),
+      MediaScreen(onAction: _sendMedia),
+      EnergyScreen(onAction: _sendPower),
+      SettingsScreen(
+        addressController: _addressController,
+        tokenController: _tokenController,
+        status: _status,
+        connecting: _connecting,
+        onConnect: _connect,
+        onScanQr: _scanQr,
+        onForget: _forgetPc,
       ),
-    );
-  }
-}
+    ];
 
-class _MetricCard extends StatelessWidget {
-  const _MetricCard({
-    required this.title,
-    required this.icon,
-    this.percentage,
-    this.details,
-  });
-
-  final String title;
-  final IconData icon;
-  final double? percentage;
-  final String? details;
-
-  @override
-  Widget build(BuildContext context) {
-    final progress = percentage;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 20),
-                const SizedBox(width: 8),
-                Text(title, style: Theme.of(context).textTheme.titleMedium),
-              ],
-            ),
-            if (progress != null) ...[
-              Text(
-                '${progress.toStringAsFixed(1)}%',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              LinearProgressIndicator(
-                value: (progress / 100).clamp(0, 1),
-                borderRadius: BorderRadius.circular(8),
-              ),
-            ] else
-              Text(
-                details ?? '--',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-            if (details != null && progress != null)
-              Text(details!, style: Theme.of(context).textTheme.bodySmall),
-          ],
-        ),
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wideLayout = constraints.maxWidth >= 600;
+        return Scaffold(
+          appBar: AppBar(title: const Text('Pocket PC')),
+          body: wideLayout
+              ? Row(
+                  children: [
+                    NavigationRail(
+                      selectedIndex: _selectedIndex,
+                      labelType: NavigationRailLabelType.all,
+                      onDestinationSelected: (index) {
+                        setState(() => _selectedIndex = index);
+                      },
+                      destinations: [
+                        for (final destination in _destinations)
+                          NavigationRailDestination(
+                            icon: Icon(destination.icon),
+                            label: Text(destination.label),
+                          ),
+                      ],
+                    ),
+                    const VerticalDivider(width: 1),
+                    Expanded(
+                      child: IndexedStack(
+                        index: _selectedIndex,
+                        children: screens,
+                      ),
+                    ),
+                  ],
+                )
+              : IndexedStack(index: _selectedIndex, children: screens),
+          bottomNavigationBar: wideLayout
+              ? null
+              : NavigationBar(
+                  selectedIndex: _selectedIndex,
+                  onDestinationSelected: (index) {
+                    setState(() => _selectedIndex = index);
+                  },
+                  destinations: [
+                    for (final destination in _destinations)
+                      NavigationDestination(
+                        icon: Icon(destination.icon),
+                        label: destination.label,
+                      ),
+                  ],
+                ),
+        );
+      },
     );
   }
 }
