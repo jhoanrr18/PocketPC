@@ -22,3 +22,6 @@ controles multimedia o solicitudes para abrir las aplicaciones permitidas.
 
 El agente debe estar ejecutándose para usar las estadísticas y los controles.
 La API no ofrece una terminal remota ni ejecuta comandos arbitrarios.
+El catálogo dinámico solo admite ejecutables `.exe`; no acepta scripts `.bat`,
+`.ps1`, `.py` ni comandos de shell. Las acciones de apagado y reinicio se
+programan con 30 segundos de espera para permitir cancelarlas.

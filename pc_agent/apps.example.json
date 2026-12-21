@@ -1,0 +1,14 @@
+[
+  {
+    "id": "calc",
+    "name": "Calculadora",
+    "path": "calc.exe",
+    "type": "app"
+  },
+  {
+    "id": "notepad",
+    "name": "Bloc de notas",
+    "path": "notepad.exe",
+    "type": "app"
+  }
+]

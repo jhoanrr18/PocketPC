@@ -8,6 +8,7 @@ env/
 .env
 *.log
 pc_agent/config.json
+pc_agent/apps.json
 
 # Flutter / Dart (se aplicará cuando crees mobile_app)
 mobile_app/.dart_tool/

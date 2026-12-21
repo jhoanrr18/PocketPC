@@ -4,17 +4,29 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import subprocess
+import threading
+import uuid
 from pathlib import Path
 
 import psutil
-from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel
+from fastapi import (
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from pydantic import BaseModel, Field
 
 app = FastAPI(title="Pocket PC - Control del computador")
 logger = logging.getLogger(__name__)
 
 CONFIG_PATH = Path(__file__).with_name("config.json")
+APPS_PATH = Path(__file__).with_name("apps.json")
+APPS_LOCK = threading.RLock()
 
 
 def _load_settings():
@@ -68,13 +80,6 @@ async def log_token_location():
     logger.info("Token de acceso almacenado localmente en %s", CONFIG_PATH)
 
 
-# Aplicaciones permitidas
-APPS = {
-    "calc": "calc.exe",
-    "notepad": "notepad.exe",
-}
-
-
 # Modelos para recibir acciones
 class OpenRequest(BaseModel):
     app: str
@@ -82,6 +87,72 @@ class OpenRequest(BaseModel):
 
 class MediaRequest(BaseModel):
     action: str
+
+
+class AppCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    path: str = Field(min_length=1, max_length=260)
+
+
+class PowerRequest(BaseModel):
+    action: str
+
+
+DEFAULT_APPS = [
+    {"id": "calc", "name": "Calculadora", "path": "calc.exe", "type": "app"},
+    {"id": "notepad", "name": "Bloc de notas", "path": "notepad.exe", "type": "app"},
+]
+
+
+def _read_apps():
+    with APPS_LOCK:
+        try:
+            apps = json.loads(APPS_PATH.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            APPS_PATH.write_text(
+                json.dumps(DEFAULT_APPS, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            return list(DEFAULT_APPS)
+        except json.JSONDecodeError as error:
+            raise RuntimeError(f"Invalid JSON in {APPS_PATH}") from error
+
+    if not isinstance(apps, list):
+        raise RuntimeError(f"{APPS_PATH} must contain a JSON array")
+    for app_item in apps:
+        if (
+            not isinstance(app_item, dict)
+            or not isinstance(app_item.get("id"), str)
+            or not isinstance(app_item.get("name"), str)
+            or not isinstance(app_item.get("path"), str)
+            or Path(app_item["path"]).suffix.lower() != ".exe"
+        ):
+            raise RuntimeError(f"{APPS_PATH} contains an invalid app entry")
+    return apps
+
+
+def _write_apps(apps):
+    with APPS_LOCK:
+        temporary_path = APPS_PATH.with_suffix(".tmp")
+        temporary_path.write_text(
+            json.dumps(apps, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        temporary_path.replace(APPS_PATH)
+
+
+def _resolve_executable(path):
+    candidate = Path(path).expanduser()
+    if candidate.suffix.lower() != ".exe":
+        raise HTTPException(status_code=400, detail="Solo se permiten archivos .exe")
+    if candidate.is_absolute():
+        if not candidate.is_file():
+            raise HTTPException(status_code=400, detail="No se encontró el ejecutable")
+        return str(candidate.resolve())
+    resolved = shutil.which(path)
+    if resolved is None:
+        raise HTTPException(status_code=400, detail="No se encontró el ejecutable en PATH")
+    return resolved
 
 
 # 1. ESTADÍSTICAS DEL COMPUTADOR
@@ -133,20 +204,61 @@ async def websocket_stats(websocket: WebSocket):
 # 2. ABRIR APLICACIONES
 @app.post("/action/open", dependencies=[Depends(require_token)])
 def open_app(request: OpenRequest):
-    app_name = request.app.lower()
-
-    if app_name not in APPS:
+    app_item = next(
+        (item for item in _read_apps() if item.get("id") == request.app),
+        None,
+    )
+    if app_item is None:
         raise HTTPException(
-            status_code=400,
-            detail="Aplicación no permitida",
+            status_code=404,
+            detail="Aplicación no encontrada",
         )
 
     try:
-        subprocess.Popen([APPS[app_name]])
-        return {"mensaje": f"Abriendo {app_name}"}
+        subprocess.Popen([app_item["path"]])
+        return {"mensaje": f"Abriendo {app_item['name']}"}
 
     except OSError as error:
         raise HTTPException(status_code=500, detail=str(error))
+
+
+@app.get("/apps", dependencies=[Depends(require_token)])
+def list_apps():
+    return _read_apps()
+
+
+@app.post("/apps", status_code=201, dependencies=[Depends(require_token)])
+def add_app(request: AppCreateRequest):
+    name = request.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="El nombre es obligatorio")
+    with APPS_LOCK:
+        app_item = {
+            "id": uuid.uuid4().hex,
+            "name": name,
+            "path": _resolve_executable(request.path.strip()),
+            "type": "app",
+        }
+        apps = _read_apps()
+        if any(item.get("name", "").casefold() == name.casefold() for item in apps):
+            raise HTTPException(
+                status_code=409,
+                detail="Ya existe una aplicación con ese nombre",
+            )
+        apps.append(app_item)
+        _write_apps(apps)
+        return app_item
+
+
+@app.delete("/apps/{app_id}", dependencies=[Depends(require_token)])
+def delete_app(app_id: str):
+    with APPS_LOCK:
+        apps = _read_apps()
+        remaining = [item for item in apps if item.get("id") != app_id]
+        if len(remaining) == len(apps):
+            raise HTTPException(status_code=404, detail="Aplicación no encontrada")
+        _write_apps(remaining)
+        return {"mensaje": "Aplicación eliminada"}
 
 
 # 3. CONTROL MULTIMEDIA (WINDOWS)
@@ -182,3 +294,22 @@ def media_control(request: MediaRequest):
     ctypes.windll.user32.keybd_event(key, 0, KEYEVENTF_KEYUP, 0)
 
     return {"mensaje": f"Acción ejecutada: {request.action}"}
+
+
+@app.post("/action/power", dependencies=[Depends(require_token)])
+def power_control(request: PowerRequest):
+    actions = {
+        "lock": lambda: ctypes.windll.user32.LockWorkStation(),
+        "sleep": lambda: ctypes.windll.powrprof.SetSuspendState(0, 0, 0),
+        "shutdown": lambda: subprocess.Popen(["shutdown", "/s", "/t", "30"]),
+        "restart": lambda: subprocess.Popen(["shutdown", "/r", "/t", "30"]),
+        "cancel": lambda: subprocess.Popen(["shutdown", "/a"]),
+    }
+    action = actions.get(request.action)
+    if action is None:
+        raise HTTPException(status_code=400, detail="Acción de energía no válida")
+    try:
+        action()
+    except (OSError, AttributeError) as error:
+        raise HTTPException(status_code=500, detail=str(error))
+    return {"mensaje": f"Acción de energía ejecutada: {request.action}"}
