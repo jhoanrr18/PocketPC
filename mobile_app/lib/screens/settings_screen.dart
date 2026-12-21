@@ -1,7 +1,19 @@
+import 'dart:async';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-class SettingsScreen extends StatelessWidget {
+import '../core/theme/theme_presets.dart';
+import '../models/app_settings.dart';
+
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
+    required this.settings,
+    required this.onSettingsChanged,
+    required this.onPersistSettings,
+    required this.uploadBackground,
+    required this.deleteBackground,
     required this.addressController,
     required this.tokenController,
     required this.status,
@@ -12,6 +24,11 @@ class SettingsScreen extends StatelessWidget {
     super.key,
   });
 
+  final AppSettings settings;
+  final ValueChanged<AppSettings> onSettingsChanged;
+  final Future<void> Function(AppSettings settings) onPersistSettings;
+  final Future<AppSettings?> Function(PlatformFile file) uploadBackground;
+  final Future<AppSettings?> Function() deleteBackground;
   final TextEditingController addressController;
   final TextEditingController tokenController;
   final String status;
@@ -21,55 +38,829 @@ class SettingsScreen extends StatelessWidget {
   final Future<void> Function() onForget;
 
   @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  static const _pages = [
+    (id: 'dashboard', label: 'Dashboard'),
+    (id: 'launcher', label: 'Lanzador'),
+    (id: 'media', label: 'Multimedia'),
+    (id: 'energy', label: 'Energía'),
+    (id: 'settings', label: 'Ajustes'),
+  ];
+  static const _textScales = [0.9, 1.0, 1.15, 1.3];
+
+  final _filterController = TextEditingController();
+  AppSettings _settings = const AppSettings();
+  Timer? _persistTimer;
+  AppSettings? _pendingSettings;
+  bool _persisting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _settings = widget.settings;
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.settings != widget.settings) {
+      _settings = widget.settings;
+    }
+  }
+
+  @override
+  void dispose() {
+    _persistTimer?.cancel();
+    _filterController.dispose();
+    super.dispose();
+  }
+
+  void _changeSettings(AppSettings settings) {
+    setState(() => _settings = settings);
+    widget.onSettingsChanged(settings);
+    _pendingSettings = settings;
+    _persistTimer?.cancel();
+    _persistTimer = Timer(const Duration(milliseconds: 350), _flushPending);
+  }
+
+  Future<void> _flushPending() async {
+    if (_persisting) return;
+    _persisting = true;
+    try {
+      while (_pendingSettings != null) {
+        final settings = _pendingSettings!;
+        _pendingSettings = null;
+        await widget.onPersistSettings(settings);
+      }
+    } finally {
+      _persisting = false;
+    }
+  }
+
+  bool _matches(String category, String label) {
+    final query = _filterController.text.trim().toLowerCase();
+    return query.isEmpty ||
+        category.toLowerCase().contains(query) ||
+        label.toLowerCase().contains(query);
+  }
+
+  Widget _section(String title, List<_SettingsRow> rows) {
+    final visibleRows = rows
+        .where((row) => _matches(title, row.label))
+        .toList();
+    if (visibleRows.isEmpty) return const SizedBox.shrink();
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title.toUpperCase(),
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                letterSpacing: 1.1,
+                fontWeight: FontWeight.w700,
+                color: Theme.of(context).colorScheme.secondary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (final row in visibleRows) row.builder(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _switchRow({
+    required String keyName,
+    required String title,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+    String? subtitle,
+    bool enabled = true,
+  }) {
+    return ListTile(
+      key: ValueKey(keyName),
+      contentPadding: EdgeInsets.zero,
+      title: Text(title),
+      subtitle: subtitle == null ? null : Text(subtitle),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(value ? 'Activado' : 'Desactivado'),
+          Switch(
+            key: ValueKey('$keyName-switch'),
+            value: value,
+            onChanged: enabled ? onChanged : null,
+          ),
+        ],
+      ),
+      onTap: enabled ? () => onChanged(!value) : null,
+    );
+  }
+
+  String _paletteName() {
+    final colors = _settings.theme.colors.join(',');
+    for (final palette in ThemePresets.palettes) {
+      if (palette.colors.map(_colorHex).join(',') == colors) {
+        return palette.name;
+      }
+    }
+    return _settings.theme.preset == 'custom'
+        ? 'Personalizado'
+        : _settings.theme.preset;
+  }
+
+  String _colorHex(Color color) =>
+      '#${color.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
+
+  Future<void> _openThemeEditor() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (context) => FractionallySizedBox(
+      heightFactor: 0.9,
+      child: _ThemeEditorSheet(settings: _settings, onChanged: _changeSettings),
+    ),
+  );
+
+  Future<void> _openBackgroundEditor() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (context) => FractionallySizedBox(
+      heightFactor: 0.9,
+      child: _BackgroundEditorSheet(
+        settings: _settings,
+        onChanged: _changeSettings,
+        onUpload: widget.uploadBackground,
+        onDelete: widget.deleteBackground,
+      ),
+    ),
+  );
+
+  void _togglePage(String id, bool enabled) {
+    if (id == 'settings') return;
+    final pages = List<String>.of(_settings.pages);
+    if (enabled) {
+      if (!pages.contains(id)) pages.add(id);
+    } else {
+      final otherPages = pages.where(
+        (page) => page != 'settings' && page != id,
+      );
+      if (otherPages.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Mantén al menos otra página visible.')),
+        );
+        return;
+      }
+      pages.remove(id);
+    }
+    _changeSettings(_settings.copyWith(pages: pages));
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final theme = _settings.theme;
+    final accessibility = _settings.accessibility;
+    final widgets = _settings.widgets;
+    final rows = <Widget>[
+      _section('Diseño y estilo', [
+        _SettingsRow(
+          label: 'Estilos y Colores',
+          builder: () => ListTile(
+            key: const ValueKey('setting-theme'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Estilos y Colores'),
+            subtitle: const Text('Paletas y combinación personalizada'),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(_paletteName()),
+                const SizedBox(width: 8),
+                const Icon(Icons.chevron_right),
+              ],
+            ),
+            onTap: _openThemeEditor,
+          ),
+        ),
+        _SettingsRow(
+          label: 'Modo OLED',
+          builder: () => _switchRow(
+            keyName: 'setting-oled',
+            title: 'Modo OLED',
+            subtitle: 'Usa fondo negro puro para ahorrar batería',
+            value: theme.oledMode,
+            onChanged: (value) => _changeSettings(
+              _settings.copyWith(theme: theme.copyWith(oledMode: value)),
+            ),
+          ),
+        ),
+        _SettingsRow(
+          label: 'Fondo Multimedia',
+          builder: () => ListTile(
+            key: const ValueKey('setting-background'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Fondo Multimedia'),
+            subtitle: Text(
+              _settings.background.filename ?? 'Sin fondo configurado',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _openBackgroundEditor,
+          ),
+        ),
+        for (final page in _pages)
+          _SettingsRow(
+            label: 'Páginas visibles ${page.label}',
+            builder: () => _switchRow(
+              keyName: 'setting-page-${page.id}',
+              title: page.label,
+              subtitle: 'Página visible',
+              value: _settings.pages.contains(page.id),
+              enabled: page.id != 'settings',
+              onChanged: (value) => _togglePage(page.id, value),
+            ),
+          ),
+      ]),
+      _section('Accesibilidad', [
+        _SettingsRow(
+          label: 'Escala de texto',
+          builder: () => ListTile(
+            key: const ValueKey('setting-text-scale'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Escala de texto'),
+            subtitle: Text('${accessibility.textScale}x'),
+            trailing: DropdownButton<double>(
+              value: _textScales.contains(accessibility.textScale)
+                  ? accessibility.textScale
+                  : 1.0,
+              items: const [
+                DropdownMenuItem(value: 0.9, child: Text('Compacto 0.9x')),
+                DropdownMenuItem(value: 1.0, child: Text('Normal 1.0x')),
+                DropdownMenuItem(value: 1.15, child: Text('Grande 1.15x')),
+                DropdownMenuItem(value: 1.3, child: Text('Extra 1.3x')),
+              ],
+              onChanged: (value) {
+                if (value == null) return;
+                _changeSettings(
+                  _settings.copyWith(
+                    accessibility: accessibility.copyWith(textScale: value),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+        _SettingsRow(
+          label: 'Alto contraste',
+          builder: () => _switchRow(
+            keyName: 'setting-high-contrast',
+            title: 'Alto contraste',
+            value: accessibility.highContrast,
+            onChanged: (value) => _changeSettings(
+              _settings.copyWith(
+                accessibility: accessibility.copyWith(highContrast: value),
+              ),
+            ),
+          ),
+        ),
+        _SettingsRow(
+          label: 'Reducir movimiento',
+          builder: () => _switchRow(
+            keyName: 'setting-reduce-motion',
+            title: 'Reducir movimiento',
+            subtitle: 'Pausa videos y congela los GIFs',
+            value: accessibility.reduceMotion,
+            onChanged: (value) => _changeSettings(
+              _settings.copyWith(
+                accessibility: accessibility.copyWith(reduceMotion: value),
+              ),
+            ),
+          ),
+        ),
+        _SettingsRow(
+          label: 'Vibración háptica',
+          builder: () => _switchRow(
+            keyName: 'setting-haptics',
+            title: 'Vibración / háptica',
+            value: accessibility.haptics,
+            onChanged: (value) => _changeSettings(
+              _settings.copyWith(
+                accessibility: accessibility.copyWith(haptics: value),
+              ),
+            ),
+          ),
+        ),
+      ]),
+      _section('Widgets y datos', [
+        _SettingsRow(
+          label: 'CPU',
+          builder: () => _switchRow(
+            keyName: 'setting-widget-cpu',
+            title: 'CPU',
+            value: widgets.showCpu,
+            onChanged: (value) => _changeSettings(
+              _settings.copyWith(widgets: widgets.copyWith(showCpu: value)),
+            ),
+          ),
+        ),
+        _SettingsRow(
+          label: 'RAM',
+          builder: () => _switchRow(
+            keyName: 'setting-widget-ram',
+            title: 'RAM',
+            value: widgets.showRam,
+            onChanged: (value) => _changeSettings(
+              _settings.copyWith(widgets: widgets.copyWith(showRam: value)),
+            ),
+          ),
+        ),
+        _SettingsRow(
+          label: 'Hilos',
+          builder: () => _switchRow(
+            keyName: 'setting-widget-threads',
+            title: 'Hilos',
+            value: widgets.showThreads,
+            onChanged: (value) => _changeSettings(
+              _settings.copyWith(widgets: widgets.copyWith(showThreads: value)),
+            ),
+          ),
+        ),
+        _SettingsRow(
+          label: 'Disco',
+          builder: () => _switchRow(
+            keyName: 'setting-widget-disk',
+            title: 'Disco',
+            value: widgets.showDisk,
+            onChanged: (value) => _changeSettings(
+              _settings.copyWith(widgets: widgets.copyWith(showDisk: value)),
+            ),
+          ),
+        ),
+        _SettingsRow(
+          label: 'Ping',
+          builder: () => _switchRow(
+            keyName: 'setting-widget-ping',
+            title: 'Ping',
+            value: widgets.showPing,
+            onChanged: (value) => _changeSettings(
+              _settings.copyWith(widgets: widgets.copyWith(showPing: value)),
+            ),
+          ),
+        ),
+      ]),
+      _section('Conexión y sistema', [
+        _SettingsRow(
+          label: 'Estado de conexión',
+          builder: () => ListTile(
+            key: const ValueKey('setting-connection-status'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Conexión al PC'),
+            trailing: Text(widget.status),
+          ),
+        ),
+        _SettingsRow(
+          label: 'Dirección del PC IP puerto',
+          builder: () => TextField(
+            controller: widget.addressController,
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(
+              labelText: 'Dirección del PC',
+              hintText: '192.168.1.15:8000',
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => widget.onConnect(),
+          ),
+        ),
+        _SettingsRow(
+          label: 'Token de seguridad',
+          builder: () => TextField(
+            controller: widget.tokenController,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'Token de seguridad',
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => widget.onConnect(),
+          ),
+        ),
+        _SettingsRow(
+          label: 'Escanear QR',
+          builder: () => OutlinedButton.icon(
+            onPressed: widget.onScanQr,
+            icon: const Icon(Icons.qr_code_scanner),
+            label: const Text('Escanear QR'),
+          ),
+        ),
+        _SettingsRow(
+          label: 'Conectar',
+          builder: () => FilledButton.icon(
+            onPressed: widget.connecting ? null : widget.onConnect,
+            icon: Icon(widget.connecting ? Icons.sync : Icons.link),
+            label: Text(widget.connecting ? 'Conectando...' : 'Conectar'),
+          ),
+        ),
+        _SettingsRow(
+          label: 'Olvidar PC',
+          builder: () => TextButton.icon(
+            onPressed: widget.onForget,
+            icon: const Icon(Icons.delete_outline),
+            label: const Text('Olvidar PC'),
+          ),
+        ),
+      ]),
+    ];
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text(
-          'Conexión y ajustes',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
+        Text('Ajustes', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
-        Text('Estado: $status'),
+        TextField(
+          key: const ValueKey('settings-filter'),
+          controller: _filterController,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            labelText: 'Filtrar ajustes',
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _filterController.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Limpiar filtro',
+                    onPressed: () {
+                      _filterController.clear();
+                      setState(() {});
+                    },
+                    icon: const Icon(Icons.close),
+                  ),
+            border: const OutlineInputBorder(),
+          ),
+        ),
         const SizedBox(height: 16),
-        TextField(
-          controller: addressController,
-          keyboardType: TextInputType.url,
-          decoration: const InputDecoration(
-            labelText: 'Dirección del PC',
-            hintText: '192.168.1.15:8000',
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (_) => onConnect(),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: tokenController,
-          obscureText: true,
-          decoration: const InputDecoration(
-            labelText: 'Token de seguridad',
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (_) => onConnect(),
-        ),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          onPressed: onScanQr,
-          icon: const Icon(Icons.qr_code_scanner),
-          label: const Text('Escanear QR'),
-        ),
-        FilledButton.icon(
-          onPressed: connecting ? null : onConnect,
-          icon: Icon(connecting ? Icons.sync : Icons.link),
-          label: Text(connecting ? 'Conectando...' : 'Conectar'),
-        ),
-        const SizedBox(height: 8),
-        TextButton.icon(
-          onPressed: onForget,
-          icon: const Icon(Icons.delete_outline),
-          label: const Text('Olvidar PC'),
-        ),
+        ...rows,
       ],
+    );
+  }
+}
+
+class _SettingsRow {
+  const _SettingsRow({required this.label, required this.builder});
+
+  final String label;
+  final Widget Function() builder;
+}
+
+class _ThemeEditorSheet extends StatefulWidget {
+  const _ThemeEditorSheet({required this.settings, required this.onChanged});
+
+  final AppSettings settings;
+  final ValueChanged<AppSettings> onChanged;
+
+  @override
+  State<_ThemeEditorSheet> createState() => _ThemeEditorSheetState();
+}
+
+class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
+  late AppSettings _settings;
+
+  @override
+  void initState() {
+    super.initState();
+    _settings = widget.settings;
+  }
+
+  @override
+  void didUpdateWidget(covariant _ThemeEditorSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.settings != widget.settings) _settings = widget.settings;
+  }
+
+  PaletteCategory get _category {
+    switch (_settings.theme.preset) {
+      case 'neon':
+        return PaletteCategory.neon;
+      case 'pastel':
+        return PaletteCategory.pastel;
+      case 'minimal':
+      case 'simple':
+        return PaletteCategory.minimal;
+      default:
+        return PaletteCategory.custom;
+    }
+  }
+
+  String _presetName(PaletteCategory category) => switch (category) {
+    PaletteCategory.neon => 'neon',
+    PaletteCategory.pastel => 'pastel',
+    PaletteCategory.minimal => 'minimal',
+    PaletteCategory.custom => 'custom',
+  };
+
+  void _updateTheme(ThemeSettings theme) {
+    final updated = _settings.copyWith(theme: theme);
+    setState(() => _settings = updated);
+    widget.onChanged(updated);
+  }
+
+  void _selectPalette(ThemePalette palette) {
+    _updateTheme(
+      _settings.theme.copyWith(
+        preset: _presetName(palette.category),
+        colors: palette.colors.map(_colorHex).toList(),
+      ),
+    );
+  }
+
+  String _colorHex(Color color) =>
+      '#${color.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
+
+  Color _parseColor(String value) =>
+      Color(int.parse(value.substring(1), radix: 16) | 0xFF000000);
+
+  Widget _colorInput(int index) {
+    final value = _settings.theme.colors[index];
+    return TextFormField(
+      key: ValueKey('theme-color-$index-$value'),
+      initialValue: value,
+      textCapitalization: TextCapitalization.characters,
+      decoration: InputDecoration(
+        labelText: switch (index) {
+          0 => 'Primario',
+          1 => 'Secundario',
+          _ => 'Acento',
+        },
+        prefixIcon: Icon(Icons.circle, color: _parseColor(value)),
+        border: const OutlineInputBorder(),
+      ),
+      onChanged: (input) {
+        if (!RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(input)) return;
+        final colors = List<String>.of(_settings.theme.colors);
+        colors[index] = input.toUpperCase();
+        _updateTheme(
+          _settings.theme.copyWith(preset: 'custom', colors: colors),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final categories = PaletteCategory.values;
+    final visiblePalettes = ThemePresets.palettes
+        .where((palette) => palette.category == _category)
+        .toList();
+    final colors = _settings.theme.colors.map(_parseColor).toList();
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Estilos y Colores',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 8),
+          const Text('La vista previa se actualiza al instante.'),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final color in colors)
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: color,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  FilledButton(
+                    onPressed: () {},
+                    child: const Text('Vista previa'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final category in categories)
+                ChoiceChip(
+                  label: Text(switch (category) {
+                    PaletteCategory.neon => 'Neón',
+                    PaletteCategory.pastel => 'Pastel',
+                    PaletteCategory.minimal => 'Minimal/Simple',
+                    PaletteCategory.custom => 'Personalizado',
+                  }),
+                  selected: _category == category,
+                  onSelected: (selected) {
+                    if (!selected) return;
+                    if (category == PaletteCategory.custom) {
+                      _updateTheme(_settings.theme.copyWith(preset: 'custom'));
+                    } else {
+                      final palette = ThemePresets.palettes.firstWhere(
+                        (item) => item.category == category,
+                      );
+                      _selectPalette(palette);
+                    }
+                  },
+                ),
+            ],
+          ),
+          if (visiblePalettes.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final palette in visiblePalettes)
+                  ChoiceChip(
+                    label: Text(palette.name),
+                    selected:
+                        _settings.theme.colors.join(',') ==
+                        palette.colors.map(_colorHex).join(','),
+                    onSelected: (_) => _selectPalette(palette),
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 8),
+          if (_category == PaletteCategory.custom) ...[
+            SwitchListTile(
+              key: const ValueKey('theme-three-colors'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Usar 3 colores'),
+              value: _settings.theme.colors.length == 3,
+              onChanged: (enabled) {
+                final colors = List<String>.of(_settings.theme.colors);
+                if (enabled && colors.length == 2) {
+                  colors.add('#F15BB5');
+                } else if (!enabled && colors.length == 3) {
+                  colors.removeLast();
+                }
+                _updateTheme(
+                  _settings.theme.copyWith(preset: 'custom', colors: colors),
+                );
+              },
+            ),
+            for (var index = 0; index < _settings.theme.colors.length; index++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _colorInput(index),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _BackgroundEditorSheet extends StatefulWidget {
+  const _BackgroundEditorSheet({
+    required this.settings,
+    required this.onChanged,
+    required this.onUpload,
+    required this.onDelete,
+  });
+
+  final AppSettings settings;
+  final ValueChanged<AppSettings> onChanged;
+  final Future<AppSettings?> Function(PlatformFile file) onUpload;
+  final Future<AppSettings?> Function() onDelete;
+
+  @override
+  State<_BackgroundEditorSheet> createState() => _BackgroundEditorSheetState();
+}
+
+class _BackgroundEditorSheetState extends State<_BackgroundEditorSheet> {
+  late AppSettings _settings;
+  bool _picking = false;
+  bool _deleting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _settings = widget.settings;
+  }
+
+  @override
+  void didUpdateWidget(covariant _BackgroundEditorSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.settings != widget.settings) _settings = widget.settings;
+  }
+
+  void _updateBackground(BackgroundSettings background) {
+    final updated = _settings.copyWith(background: background);
+    setState(() => _settings = updated);
+    widget.onChanged(updated);
+  }
+
+  Future<void> _pickBackground() async {
+    setState(() => _picking = true);
+    try {
+      final file = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm'],
+      );
+      if (file != null) {
+        final settings = await widget.onUpload(file);
+        if (mounted && settings != null) setState(() => _settings = settings);
+      }
+    } on PlatformException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('No se pudo elegir el archivo: ${error.message}'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _deleteBackground() async {
+    setState(() => _deleting = true);
+    try {
+      final settings = await widget.onDelete();
+      if (mounted && settings != null) setState(() => _settings = settings);
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final background = _settings.background;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Fondo Multimedia',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 8),
+          Text(background.filename ?? 'Sin fondo configurado'),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            key: const ValueKey('background-upload'),
+            onPressed: _picking ? null : _pickBackground,
+            icon: Icon(_picking ? Icons.sync : Icons.upload_file),
+            label: Text(_picking ? 'Abriendo archivos...' : 'Elegir archivo'),
+          ),
+          if (background.type != 'none')
+            TextButton.icon(
+              key: const ValueKey('background-delete'),
+              onPressed: _deleting ? null : _deleteBackground,
+              icon: const Icon(Icons.delete_outline),
+              label: Text(_deleting ? 'Eliminando...' : 'Eliminar fondo'),
+            ),
+          const SizedBox(height: 12),
+          Text('Opacidad · ${background.opacity.toStringAsFixed(1)}'),
+          Slider(
+            key: const ValueKey('background-opacity'),
+            value: background.opacity.clamp(0, 0.9),
+            min: 0,
+            max: 0.9,
+            divisions: 9,
+            label: background.opacity.toStringAsFixed(1),
+            onChanged: (value) =>
+                _updateBackground(background.copyWith(opacity: value)),
+          ),
+          Text('Desenfoque · ${background.blur.toStringAsFixed(0)}'),
+          Slider(
+            key: const ValueKey('background-blur'),
+            value: background.blur.clamp(0, 20),
+            min: 0,
+            max: 20,
+            divisions: 20,
+            label: background.blur.toStringAsFixed(0),
+            onChanged: (value) =>
+                _updateBackground(background.copyWith(blur: value)),
+          ),
+          const Text(
+            'Formatos: PNG, JPG, WebP, GIF, MP4 y WebM. Los límites de tamaño '
+            'se validan en el PC.',
+          ),
+        ],
+      ),
     );
   }
 }

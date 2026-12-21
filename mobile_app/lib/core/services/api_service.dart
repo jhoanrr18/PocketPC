@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
 
 import '../../models/app_item.dart';
+import '../../models/app_settings.dart';
 
 class ApiException implements Exception {
   const ApiException(this.message);
@@ -25,6 +28,71 @@ class ApiService {
   Future<List<AppItem>> getApps() => _getApps('/apps');
 
   Future<List<AppItem>> discoverApps() => _getApps('/discover');
+
+  Future<AppSettings> getSettings() async {
+    final response = await _request(
+      () => http.get(baseUri.replace(path: '/settings'), headers: _headers),
+    );
+    return _decodeSettings(response);
+  }
+
+  Future<AppSettings> updateSettings(AppSettings settings) async {
+    final response = await _request(
+      () => http.put(
+        baseUri.replace(path: '/settings'),
+        headers: {..._headers, 'Content-Type': 'application/json'},
+        body: jsonEncode(settings.toJson()),
+      ),
+    );
+    return _decodeSettings(response);
+  }
+
+  Future<AppSettings> uploadBackground(PlatformFile file) async {
+    final request = http.MultipartRequest(
+      'POST',
+      baseUri.replace(path: '/settings/background'),
+    )..headers.addAll(_headers);
+    final length = await file.length();
+    if (length == null) {
+      throw const FormatException(
+        'No se pudo determinar el tamaño del archivo.',
+      );
+    }
+    request.files.add(
+      http.MultipartFile(
+        'file',
+        file.readAsByteStream(),
+        length,
+        filename: file.name,
+      ),
+    );
+
+    final response = await _requestMultipart(request);
+    return _decodeSettings(response);
+  }
+
+  Future<AppSettings> deleteBackground() async {
+    final response = await _request(
+      () => http.delete(
+        baseUri.replace(path: '/settings/background'),
+        headers: _headers,
+      ),
+    );
+    return _decodeSettings(response);
+  }
+
+  Future<Uint8List> getMediaBytes(String filename) async {
+    final response = await _request(
+      () => http.get(mediaUri(filename), headers: _headers),
+      timeout: const Duration(seconds: 60),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      _decodeResponse(response);
+    }
+    return response.bodyBytes;
+  }
+
+  Uri mediaUri(String filename) => baseUri.replace(path: '/media/$filename');
 
   Future<List<AppItem>> _getApps(String path) async {
     final response = await _request(
@@ -87,11 +155,26 @@ class ApiService {
     _decodeResponse(response);
   }
 
-  Future<http.Response> _request(
-    Future<http.Response> Function() request,
-  ) async {
+  Future<http.Response> _requestMultipart(http.MultipartRequest request) async {
     try {
-      return await request().timeout(const Duration(seconds: 5));
+      final streamed = await request.send().timeout(
+        const Duration(seconds: 60),
+      );
+      return await http.Response.fromStream(streamed)
+          .timeout(const Duration(seconds: 60));
+    } on TimeoutException {
+      throw const ApiException('La subida tardó demasiado en responder.');
+    } on http.ClientException catch (error) {
+      throw ApiException('Error de comunicación: ${error.message}');
+    }
+  }
+
+  Future<http.Response> _request(
+    Future<http.Response> Function() request, {
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
+    try {
+      return await request().timeout(timeout);
     } on TimeoutException {
       throw const ApiException('El PC tardó demasiado en responder.');
     } on http.ClientException catch (error) {
@@ -113,5 +196,13 @@ class ApiService {
       );
     }
     return data;
+  }
+
+  AppSettings _decodeSettings(http.Response response) {
+    final data = _decodeResponse(response);
+    if (data is! Map) {
+      throw const FormatException('El PC devolvió ajustes no válidos.');
+    }
+    return AppSettings.fromJson(Map<String, dynamic>.from(data));
   }
 }

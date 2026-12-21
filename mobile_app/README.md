@@ -77,6 +77,10 @@ El ejecutable se genera en `pc_agent/dist/PocketPCAgent.exe`. Al abrirlo se
 mantiene una ventana de consola para mostrar el QR y los registros. La primera
 ejecución crea `config.json` y `apps.json` junto al ejecutable; conserva ambos
 archivos en una carpeta con permisos de escritura y no compartas `config.json`,
-porque contiene el token de acceso. El icono de bandeja queda pendiente.
+porque contiene el token de acceso. El icono de Pocket PC aparece en la bandeja
+del sistema: desde su menú puedes mostrar u ocultar la consola, abrir la carpeta
+de scripts junto al ejecutable y salir para detener el agente. En modo
+desarrollo, `python main.py` inicia también el icono; `uvicorn main:app` sigue
+disponible para ejecutar solo la API desde una terminal.
 Los scripts aprobados deben copiarse a `pc_agent/scripts/` en modo desarrollo
 o a `dist/scripts/` junto al `.exe` empaquetado.

@@ -1,17 +1,20 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../models/app_settings.dart';
 import '../models/stats_history.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({
     required this.stream,
     required this.status,
+    this.widgets = const DashboardWidgets(),
     super.key,
   });
 
   final Stream<Map<String, dynamic>>? stream;
   final String status;
+  final DashboardWidgets widgets;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -83,54 +86,71 @@ class _DashboardScreenState extends State<DashboardScreen> {
               final disk = stats['disco'] is Map
                   ? Map<String, dynamic>.from(stats['disco'] as Map)
                   : <String, dynamic>{};
+              final metricCards = <Widget>[
+                if (widget.widgets.showCpu)
+                  _MetricCard(
+                    title: 'CPU',
+                    icon: Icons.memory,
+                    percentage: _number(stats['cpu']),
+                  ),
+                if (widget.widgets.showRam)
+                  _MetricCard(
+                    title: 'RAM',
+                    icon: Icons.storage,
+                    percentage: _number(ram['porcentaje']),
+                    details:
+                        '${_number(ram['usada_gb']).toStringAsFixed(2)} / ${_number(ram['total_gb']).toStringAsFixed(2)} GB',
+                  ),
+                if (widget.widgets.showThreads)
+                  _MetricCard(
+                    title: 'Hilos',
+                    icon: Icons.account_tree,
+                    details: '${stats['hilos_activos'] ?? '--'} activos',
+                  ),
+                if (widget.widgets.showDisk)
+                  _MetricCard(
+                    title: 'Disco',
+                    icon: Icons.disc_full,
+                    percentage: _number(disk['porcentaje']),
+                    details:
+                        '${_number(disk['usado_gb']).toStringAsFixed(2)} / ${_number(disk['total_gb']).toStringAsFixed(2)} GB',
+                  ),
+                if (widget.widgets.showPing)
+                  _MetricCard(
+                    title: 'Ping',
+                    icon: Icons.network_ping,
+                    details: '${stats['ping_ms'] ?? '--'} ms',
+                  ),
+              ];
               return Column(
                 children: [
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final columns = constraints.maxWidth >= 900
-                          ? 4
-                          : constraints.maxWidth >= 600
-                          ? 3
-                          : 2;
-                      return GridView.count(
-                        crossAxisCount: columns,
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        crossAxisSpacing: 12,
-                        mainAxisSpacing: 12,
-                        childAspectRatio: 1.55,
-                        children: [
-                          _MetricCard(
-                            title: 'CPU',
-                            icon: Icons.memory,
-                            percentage: _number(stats['cpu']),
-                          ),
-                          _MetricCard(
-                            title: 'RAM',
-                            icon: Icons.storage,
-                            percentage: _number(ram['porcentaje']),
-                            details:
-                                '${_number(ram['usada_gb']).toStringAsFixed(2)} / ${_number(ram['total_gb']).toStringAsFixed(2)} GB',
-                          ),
-                          _MetricCard(
-                            title: 'Hilos',
-                            icon: Icons.account_tree,
-                            details:
-                                '${stats['hilos_activos'] ?? '--'} activos',
-                          ),
-                          _MetricCard(
-                            title: 'Disco',
-                            icon: Icons.disc_full,
-                            percentage: _number(disk['porcentaje']),
-                            details:
-                                '${_number(disk['usado_gb']).toStringAsFixed(2)} / ${_number(disk['total_gb']).toStringAsFixed(2)} GB',
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 20),
-                  _HistoryChart(points: _history.points),
+                  if (metricCards.isNotEmpty)
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final columns = constraints.maxWidth >= 900
+                            ? 4
+                            : constraints.maxWidth >= 600
+                            ? 3
+                            : 2;
+                        return GridView.count(
+                          crossAxisCount: columns,
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          crossAxisSpacing: 12,
+                          mainAxisSpacing: 12,
+                          childAspectRatio: 1.55,
+                          children: metricCards,
+                        );
+                      },
+                    ),
+                  if (widget.widgets.showCpu || widget.widgets.showRam) ...[
+                    const SizedBox(height: 20),
+                    _HistoryChart(
+                      points: _history.points,
+                      showCpu: widget.widgets.showCpu,
+                      showRam: widget.widgets.showRam,
+                    ),
+                  ],
                 ],
               );
             },
@@ -141,9 +161,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
 }
 
 class _HistoryChart extends StatelessWidget {
-  const _HistoryChart({required this.points});
+  const _HistoryChart({
+    required this.points,
+    required this.showCpu,
+    required this.showRam,
+  });
 
   final List<StatsPoint> points;
+  final bool showCpu;
+  final bool showRam;
 
   @override
   Widget build(BuildContext context) {
@@ -179,18 +205,24 @@ class _HistoryChart extends StatelessWidget {
                     titlesData: const FlTitlesData(show: false),
                     borderData: FlBorderData(show: false),
                     lineBarsData: [
-                      _line(points, (point) => point.cpu, Colors.blueAccent),
-                      _line(points, (point) => point.ram, Colors.orangeAccent),
+                      if (showCpu)
+                        _line(points, (point) => point.cpu, Colors.blueAccent),
+                      if (showRam)
+                        _line(
+                          points,
+                          (point) => point.ram,
+                          Colors.orangeAccent,
+                        ),
                     ],
                   ),
                 ),
               ),
             const SizedBox(height: 8),
-            const Wrap(
+            Wrap(
               spacing: 16,
               children: [
-                _Legend(color: Colors.blueAccent, label: 'CPU'),
-                _Legend(color: Colors.orangeAccent, label: 'RAM'),
+                if (showCpu) _Legend(color: Colors.blueAccent, label: 'CPU'),
+                if (showRam) _Legend(color: Colors.orangeAccent, label: 'RAM'),
               ],
             ),
           ],

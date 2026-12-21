@@ -22,6 +22,11 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.settings_outlined));
     await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('settings-filter')),
+      'Conexión y sistema',
+    );
+    await tester.pump();
     expect(find.text('Dirección del PC'), findsOneWidget);
     expect(find.text('Token de seguridad'), findsOneWidget);
 
@@ -42,7 +47,12 @@ void main() {
     await tester.tap(find.byIcon(Icons.settings_outlined));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Conectar'));
+    await tester.enterText(
+      find.byKey(const ValueKey('settings-filter')),
+      'Conectar',
+    );
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Conectar'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 

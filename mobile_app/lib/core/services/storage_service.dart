@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/pc_connection.dart';
+import '../../models/app_settings.dart';
 
 abstract interface class SecureTokenStore {
   Future<String?> readToken();
@@ -31,6 +34,7 @@ class StorageService {
   static const _ipKey = 'pc_ip';
   static const _portKey = 'pc_port';
   static const _legacyTokenKey = 'pc_token';
+  static const _appSettingsKey = 'app_settings_json';
 
   StorageService({SecureTokenStore? secureTokenStore})
     : _secureTokenStore =
@@ -80,6 +84,28 @@ class StorageService {
     await preferences.remove(_portKey);
     await preferences.remove(_legacyTokenKey);
     await _secureTokenStore.deleteToken();
+  }
+
+  Future<void> saveAppSettings(AppSettings settings) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(_appSettingsKey, jsonEncode(settings.toJson()));
+  }
+
+  Future<AppSettings?> loadAppSettings() async {
+    final preferences = await SharedPreferences.getInstance();
+    final json = preferences.getString(_appSettingsKey);
+    if (json == null) return null;
+
+    final decoded = jsonDecode(json);
+    if (decoded is! Map) {
+      throw const FormatException('Los ajustes guardados no son válidos.');
+    }
+    return AppSettings.fromJson(Map<String, dynamic>.from(decoded));
+  }
+
+  Future<void> clearAppSettings() async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.remove(_appSettingsKey);
   }
 }
 

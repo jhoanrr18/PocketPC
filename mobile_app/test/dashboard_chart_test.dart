@@ -4,6 +4,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pocket_pc_mobile/screens/dashboard_screen.dart';
+import 'package:pocket_pc_mobile/models/app_settings.dart';
 
 Map<String, dynamic> _stats(double cpu, double ram) => {
   'cpu': cpu,
@@ -34,5 +35,29 @@ void main() {
     expect(find.text('CPU y RAM · últimos 60 segundos'), findsOneWidget);
 
     await controller.close();
+  });
+
+  testWidgets('hides disabled dashboard metric cards', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DashboardScreen(
+            stream: null,
+            status: 'Desconectado',
+            widgets: const DashboardWidgets(
+              showCpu: false,
+              showRam: false,
+              showThreads: false,
+              showDisk: false,
+              showPing: false,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(LineChart), findsNothing);
+    expect(find.text('CPU'), findsNothing);
+    expect(find.text('RAM'), findsNothing);
   });
 }

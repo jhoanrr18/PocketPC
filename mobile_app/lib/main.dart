@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -8,7 +10,9 @@ import 'core/services/biometric_auth_service.dart';
 import 'core/services/api_service.dart';
 import 'core/services/storage_service.dart';
 import 'core/services/web_socket_connector.dart';
+import 'core/theme/theme_presets.dart';
 import 'models/app_item.dart';
+import 'models/app_settings.dart';
 import 'models/pc_connection.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/energy_screen.dart';
@@ -16,34 +20,49 @@ import 'screens/launcher_screen.dart';
 import 'screens/media_screen.dart';
 import 'screens/qr_scanner_screen.dart';
 import 'screens/settings_screen.dart';
+import 'widgets/app_background_shell.dart';
 
 void main() {
   runApp(const PocketPcApp());
 }
 
-class PocketPcApp extends StatelessWidget {
+class PocketPcApp extends StatefulWidget {
   const PocketPcApp({super.key});
+
+  @override
+  State<PocketPcApp> createState() => _PocketPcAppState();
+}
+
+class _PocketPcAppState extends State<PocketPcApp> {
+  AppSettings _appSettings = const AppSettings();
+
+  void _updateAppSettings(AppSettings settings) {
+    if (!mounted) return;
+    setState(() => _appSettings = settings);
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Pocket PC',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF3B82F6),
-          brightness: Brightness.dark,
-        ),
-        scaffoldBackgroundColor: const Color(0xFF0F172A),
-        cardTheme: const CardThemeData(color: Color(0xFF1E293B)),
-        useMaterial3: true,
+      theme: ThemePresets.buildTheme(_appSettings),
+      home: ControlPage(
+        settings: _appSettings,
+        onSettingsChanged: _updateAppSettings,
       ),
-      home: const ControlPage(),
     );
   }
 }
 
 class ControlPage extends StatefulWidget {
-  const ControlPage({super.key});
+  const ControlPage({
+    required this.settings,
+    required this.onSettingsChanged,
+    super.key,
+  });
+
+  final AppSettings settings;
+  final ValueChanged<AppSettings> onSettingsChanged;
 
   @override
   State<ControlPage> createState() => _ControlPageState();
@@ -51,11 +70,11 @@ class ControlPage extends StatefulWidget {
 
 class _ControlPageState extends State<ControlPage> {
   static const _destinations = [
-    (label: 'Dashboard', icon: Icons.dashboard_outlined),
-    (label: 'Lanzador', icon: Icons.apps_outlined),
-    (label: 'Multimedia', icon: Icons.music_note_outlined),
-    (label: 'Energía', icon: Icons.power_settings_new),
-    (label: 'Ajustes', icon: Icons.settings_outlined),
+    (id: 'dashboard', label: 'Dashboard', icon: Icons.dashboard_outlined),
+    (id: 'launcher', label: 'Lanzador', icon: Icons.apps_outlined),
+    (id: 'media', label: 'Multimedia', icon: Icons.music_note_outlined),
+    (id: 'energy', label: 'Energía', icon: Icons.power_settings_new),
+    (id: 'settings', label: 'Ajustes', icon: Icons.settings_outlined),
   ];
 
   final _addressController = TextEditingController();
@@ -66,12 +85,121 @@ class _ControlPageState extends State<ControlPage> {
   Stream<Map<String, dynamic>>? _statsStream;
   String _status = 'Desconectado';
   bool _connecting = false;
-  int _selectedIndex = 0;
+  String _selectedPage = 'dashboard';
+  bool _syncNoticeShown = false;
+
+  @override
+  void didUpdateWidget(covariant ControlPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final visiblePages = _visiblePages();
+    if (!visiblePages.contains(_selectedPage)) {
+      _selectedPage = visiblePages.firstWhere(
+        (page) => page != 'settings',
+        orElse: () => 'settings',
+      );
+    }
+  }
+
+  Set<String> _visiblePages() {
+    final pages = widget.settings.pages.toSet()..add('settings');
+    if (!pages.any((page) => page != 'settings')) pages.add('dashboard');
+    return pages;
+  }
 
   @override
   void initState() {
     super.initState();
-    unawaited(_restoreConnection());
+    unawaited(_restoreStartup());
+  }
+
+  Future<void> _restoreStartup() async {
+    await _restoreAppSettings();
+    await _restoreConnection();
+  }
+
+  Future<void> _restoreAppSettings() async {
+    try {
+      final settings = await _storage.loadAppSettings();
+      if (mounted && settings != null) widget.onSettingsChanged(settings);
+    } on FormatException catch (error) {
+      await _storage.clearAppSettings();
+      _showMessage(
+        '${error.message} Se restauraron los ajustes predeterminados.',
+      );
+    }
+  }
+
+  Future<void> _applyAppSettings(AppSettings settings) async {
+    if (!mounted) return;
+    widget.onSettingsChanged(settings);
+    await _cacheAppSettings(settings);
+  }
+
+  void _changeAppSettingsLocally(AppSettings settings) {
+    widget.onSettingsChanged(settings);
+    unawaited(_cacheAppSettings(settings));
+  }
+
+  Future<void> _cacheAppSettings(AppSettings settings) async {
+    try {
+      await _storage.saveAppSettings(settings);
+    } on PlatformException catch (error) {
+      _showMessage(
+        'No se pudieron guardar los ajustes localmente: ${error.message}',
+      );
+    } on MissingPluginException {
+      _showMessage('El almacenamiento local de ajustes no está disponible.');
+    }
+  }
+
+  Future<void> _persistAppSettings(AppSettings settings) async {
+    final server = _serverUri();
+    final token = _tokenController.text.trim();
+    if (server == null || token.isEmpty) {
+      if (!_syncNoticeShown) {
+        _syncNoticeShown = true;
+        _showMessage(
+          'Ajustes guardados en este dispositivo; conecta el PC para sincronizarlos.',
+        );
+      }
+      return;
+    }
+    try {
+      await ApiService(baseUri: server, token: token).updateSettings(settings);
+      _syncNoticeShown = false;
+    } on ApiException catch (error) {
+      _showMessage('No se pudieron sincronizar los ajustes: ${error.message}');
+    } on FormatException catch (error) {
+      _showMessage('No se pudieron guardar los ajustes: ${error.message}');
+    }
+  }
+
+  Future<AppSettings?> _uploadBackground(PlatformFile file) async {
+    try {
+      final settings = await _requireApi().uploadBackground(file);
+      await _applyAppSettings(settings);
+      _showMessage('Fondo multimedia actualizado.');
+      return settings;
+    } on ApiException catch (error) {
+      _showMessage('No se pudo subir el fondo: ${error.message}');
+    } on FormatException catch (error) {
+      _showMessage('No se pudo subir el fondo: ${error.message}');
+    }
+    return null;
+  }
+
+  Future<AppSettings?> _deleteBackground() async {
+    try {
+      final settings = await _requireApi().deleteBackground();
+      await _applyAppSettings(settings);
+      _showMessage('Fondo multimedia eliminado.');
+      return settings;
+    } on ApiException catch (error) {
+      _showMessage('No se pudo eliminar el fondo: ${error.message}');
+    } on FormatException catch (error) {
+      _showMessage('No se pudo eliminar el fondo: ${error.message}');
+    }
+    return null;
   }
 
   Future<void> _restoreConnection() async {
@@ -117,6 +245,9 @@ class _ControlPageState extends State<ControlPage> {
   Future<List<AppItem>> _loadApps() => _requireApi().getApps();
 
   Future<List<AppItem>> _discoverApps() => _requireApi().discoverApps();
+
+  Future<Uint8List> _loadMediaBytes(String filename) =>
+      _requireApi().getMediaBytes(filename);
 
   Future<void> _openApp(String id) async {
     await _runAction(
@@ -188,6 +319,7 @@ class _ControlPageState extends State<ControlPage> {
     await _storage.saveConnection(
       PcConnection(ip: server.host, port: server.port, token: token),
     );
+    final api = ApiService(baseUri: server, token: token);
 
     await _channel?.sink.close();
     final channel = connectWebSocket(
@@ -211,6 +343,17 @@ class _ControlPageState extends State<ControlPage> {
           _connecting = false;
           _status = 'Conectado';
         });
+      }
+      if (mounted && identical(_channel, channel)) {
+        try {
+          await _applyAppSettings(await api.getSettings());
+        } on ApiException catch (error) {
+          _showMessage(
+            'No se pudieron sincronizar los ajustes: ${error.message}',
+          );
+        } on FormatException catch (error) {
+          _showMessage('No se pudieron leer los ajustes: ${error.message}');
+        }
       }
     } catch (error) {
       if (mounted && identical(_channel, channel)) {
@@ -254,7 +397,19 @@ class _ControlPageState extends State<ControlPage> {
       if (value is! Map) {
         throw const FormatException('Formato de estadísticas no válido.');
       }
-      return Map<String, dynamic>.from(value);
+      final message = Map<String, dynamic>.from(value);
+      if (message['type'] == 'settings_updated') {
+        final settings = message['settings'];
+        if (settings is! Map) {
+          throw const FormatException('El PC envió ajustes no válidos.');
+        }
+        unawaited(
+          _applyAppSettings(
+            AppSettings.fromJson(Map<String, dynamic>.from(settings)),
+          ),
+        );
+      }
+      return message;
     });
 
     return decoded.transform(
@@ -301,9 +456,13 @@ class _ControlPageState extends State<ControlPage> {
 
   @override
   Widget build(BuildContext context) {
-    final screens = [
-      DashboardScreen(stream: _statsStream, status: _status),
-      LauncherScreen(
+    final screensByPage = <String, Widget>{
+      'dashboard': DashboardScreen(
+        stream: _statsStream,
+        status: _status,
+        widgets: widget.settings.widgets,
+      ),
+      'launcher': LauncherScreen(
         loadApps: _loadApps,
         discoverApps: _discoverApps,
         openApp: _openApp,
@@ -311,12 +470,17 @@ class _ControlPageState extends State<ControlPage> {
         deleteApp: _deleteApp,
         connectionStatus: _status,
       ),
-      MediaScreen(onAction: _sendMedia),
-      EnergyScreen(
+      'media': MediaScreen(onAction: _sendMedia),
+      'energy': EnergyScreen(
         onAction: _sendPower,
         authorizeCriticalAction: _authorizeCriticalAction,
       ),
-      SettingsScreen(
+      'settings': SettingsScreen(
+        settings: widget.settings,
+        onSettingsChanged: _changeAppSettingsLocally,
+        onPersistSettings: _persistAppSettings,
+        uploadBackground: _uploadBackground,
+        deleteBackground: _deleteBackground,
         addressController: _addressController,
         tokenController: _tokenController,
         status: _status,
@@ -325,57 +489,88 @@ class _ControlPageState extends State<ControlPage> {
         onScanQr: _scanQr,
         onForget: _forgetPc,
       ),
+    };
+    final visiblePages = _visiblePages();
+    final visibleDestinations = _destinations
+        .where((destination) => visiblePages.contains(destination.id))
+        .toList();
+    final selectedIndex = visibleDestinations.indexWhere(
+      (destination) => destination.id == _selectedPage,
+    );
+    final screens = [
+      for (final destination in visibleDestinations)
+        screensByPage[destination.id]!,
     ];
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final wideLayout = constraints.maxWidth >= 600;
-        return Scaffold(
-          appBar: AppBar(title: const Text('Pocket PC')),
-          body: wideLayout
-              ? Row(
-                  children: [
-                    NavigationRail(
-                      selectedIndex: _selectedIndex,
-                      labelType: NavigationRailLabelType.all,
-                      onDestinationSelected: (index) {
-                        setState(() => _selectedIndex = index);
-                      },
-                      destinations: [
-                        for (final destination in _destinations)
-                          NavigationRailDestination(
-                            icon: Icon(destination.icon),
-                            label: Text(destination.label),
-                          ),
-                      ],
-                    ),
-                    const VerticalDivider(width: 1),
-                    Expanded(
-                      child: IndexedStack(
-                        index: _selectedIndex,
-                        children: screens,
+    final server = _serverUri();
+    final token = _tokenController.text.trim();
+    final filename = widget.settings.background.filename;
+    final mediaUri = server == null || filename == null || token.isEmpty
+        ? null
+        : ApiService(baseUri: server, token: token).mediaUri(filename);
+
+    return AppBackgroundShell(
+      settings: widget.settings,
+      mediaUri: mediaUri,
+      token: token.isEmpty ? null : token,
+      loadMediaBytes: _loadMediaBytes,
+      onBackgroundError: (error) =>
+          _showMessage('No se pudo cargar el fondo multimedia: $error'),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wideLayout = constraints.maxWidth >= 600;
+          return Scaffold(
+            backgroundColor: Colors.transparent,
+            appBar: AppBar(title: const Text('Pocket PC')),
+            body: wideLayout
+                ? Row(
+                    children: [
+                      NavigationRail(
+                        selectedIndex: selectedIndex,
+                        labelType: NavigationRailLabelType.all,
+                        onDestinationSelected: (index) {
+                          setState(
+                            () => _selectedPage = visibleDestinations[index].id,
+                          );
+                        },
+                        destinations: [
+                          for (final destination in visibleDestinations)
+                            NavigationRailDestination(
+                              icon: Icon(destination.icon),
+                              label: Text(destination.label),
+                            ),
+                        ],
                       ),
-                    ),
-                  ],
-                )
-              : IndexedStack(index: _selectedIndex, children: screens),
-          bottomNavigationBar: wideLayout
-              ? null
-              : NavigationBar(
-                  selectedIndex: _selectedIndex,
-                  onDestinationSelected: (index) {
-                    setState(() => _selectedIndex = index);
-                  },
-                  destinations: [
-                    for (final destination in _destinations)
-                      NavigationDestination(
-                        icon: Icon(destination.icon),
-                        label: destination.label,
+                      const VerticalDivider(width: 1),
+                      Expanded(
+                        child: IndexedStack(
+                          index: selectedIndex,
+                          children: screens,
+                        ),
                       ),
-                  ],
-                ),
-        );
-      },
+                    ],
+                  )
+                : IndexedStack(index: selectedIndex, children: screens),
+            bottomNavigationBar: wideLayout
+                ? null
+                : NavigationBar(
+                    selectedIndex: selectedIndex,
+                    onDestinationSelected: (index) {
+                      setState(
+                        () => _selectedPage = visibleDestinations[index].id,
+                      );
+                    },
+                    destinations: [
+                      for (final destination in visibleDestinations)
+                        NavigationDestination(
+                          icon: Icon(destination.icon),
+                          label: destination.label,
+                        ),
+                    ],
+                  ),
+          );
+        },
+      ),
     );
   }
 }

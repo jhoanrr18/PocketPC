@@ -2,6 +2,7 @@ import asyncio
 import ctypes
 import json
 import logging
+import mimetypes
 import os
 import re
 import secrets
@@ -15,18 +16,30 @@ from pathlib import Path
 from typing import Literal
 
 import psutil
+import pystray
 import qrcode
 import uvicorn
+from PIL import Image, ImageDraw
 from fastapi import (
     Depends,
+    File,
     FastAPI,
     Header,
     HTTPException,
+    UploadFile,
     WebSocket,
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from fastapi.responses import FileResponse
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 app = FastAPI(title="Pocket PC - Control del computador")
 logger = logging.getLogger(__name__)
@@ -40,7 +53,7 @@ WEB_ORIGIN_REGEX = (
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=WEB_ORIGIN_REGEX,
-    allow_methods=["GET", "POST", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Content-Type", "X-Token"],
     allow_credentials=False,
 )
@@ -56,8 +69,18 @@ DATA_DIRECTORY = _data_directory()
 CONFIG_PATH = DATA_DIRECTORY / "config.json"
 APPS_PATH = DATA_DIRECTORY / "apps.json"
 SCRIPTS_DIRECTORY = DATA_DIRECTORY / "scripts"
+SETTINGS_PATH = DATA_DIRECTORY / "settings.json"
+MEDIA_DIRECTORY = DATA_DIRECTORY / "media"
 SCRIPT_EXTENSIONS = {".bat", ".ps1", ".py"}
 APPS_LOCK = threading.RLock()
+SETTINGS_LOCK = threading.RLock()
+MEDIA_FILENAME_PATTERN = re.compile(
+    r"^[0-9a-f]{32}\.(?:png|jpg|jpeg|webp|gif|mp4|webm)$"
+)
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+VIDEO_EXTENSIONS = {".mp4", ".webm"}
+MAX_IMAGE_UPLOAD_BYTES = 15 * 1024 * 1024
+MAX_VIDEO_UPLOAD_BYTES = 30 * 1024 * 1024
 
 
 def _load_settings():
@@ -109,6 +132,8 @@ def require_token(x_token: str | None = Header(default=None, alias="X-Token")):
 @app.on_event("startup")
 async def log_token_location():
     logger.info("Token de acceso almacenado localmente en %s", CONFIG_PATH)
+    logger.info("Ajustes de Pocket PC almacenados localmente en %s", SETTINGS_PATH)
+    _load_app_settings()
     print_pairing_qr()
 
 
@@ -169,6 +194,204 @@ class AppCreateRequest(BaseModel):
 
 class PowerRequest(BaseModel):
     action: str
+
+
+class SettingsModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+class ThemeSettings(SettingsModel):
+    preset: Literal["neon", "pastel", "minimal", "simple", "oled", "custom"]
+    colors: list[str] = Field(min_length=2, max_length=3)
+    oled_mode: bool = Field(alias="oledMode")
+
+    @field_validator("colors")
+    @classmethod
+    def validate_colors(cls, colors: list[str]) -> list[str]:
+        if any(re.fullmatch(r"#[0-9a-fA-F]{6}", color) is None for color in colors):
+            raise ValueError("Colors must be six-digit hexadecimal values")
+        return colors
+
+
+class BackgroundSettings(SettingsModel):
+    background_type: Literal["none", "image", "gif", "video"] = Field(alias="type")
+    filename: str | None = Field(
+        default=None,
+        pattern=MEDIA_FILENAME_PATTERN.pattern,
+    )
+    opacity: float = Field(ge=0, le=1)
+    blur: float = Field(ge=0, le=30)
+
+    @model_validator(mode="after")
+    def validate_file_reference(self):
+        if (self.background_type == "none") != (self.filename is None):
+            raise ValueError("Background type and filename do not match")
+        if self.filename is not None:
+            extension = Path(self.filename).suffix.lower()
+            expected_type = (
+                "gif"
+                if extension == ".gif"
+                else "video"
+                if extension in VIDEO_EXTENSIONS
+                else "image"
+            )
+            if self.background_type != expected_type:
+                raise ValueError("Background type does not match the file extension")
+        return self
+
+
+class AccessibilitySettings(SettingsModel):
+    text_scale: float = Field(alias="textScale", ge=0.5, le=2)
+    high_contrast: bool = Field(alias="highContrast")
+    reduce_motion: bool = Field(alias="reduceMotion")
+    haptics: bool
+
+
+class WidgetSettings(SettingsModel):
+    show_cpu: bool = Field(alias="showCpu")
+    show_ram: bool = Field(alias="showRam")
+    show_threads: bool = Field(alias="showThreads")
+    show_disk: bool = Field(alias="showDisk")
+    show_ping: bool = Field(alias="showPing")
+
+
+class AppSettings(SettingsModel):
+    theme: ThemeSettings = Field(
+        default_factory=lambda: ThemeSettings(
+            preset="neon",
+            colors=["#00F5D4", "#9B5DE5", "#F15BB5"],
+            oledMode=False,
+        )
+    )
+    background: BackgroundSettings = Field(
+        default_factory=lambda: BackgroundSettings(
+            type="none",
+            filename=None,
+            opacity=0.45,
+            blur=6.0,
+        )
+    )
+    accessibility: AccessibilitySettings = Field(
+        default_factory=lambda: AccessibilitySettings(
+            textScale=1.0,
+            highContrast=False,
+            reduceMotion=False,
+            haptics=True,
+        )
+    )
+    pages: list[Literal["dashboard", "launcher", "media", "energy", "settings"]] = (
+        Field(min_length=1)
+    )
+    widgets: WidgetSettings = Field(
+        default_factory=lambda: WidgetSettings(
+            showCpu=True,
+            showRam=True,
+            showThreads=True,
+            showDisk=True,
+            showPing=True,
+        )
+    )
+
+    @field_validator("pages")
+    @classmethod
+    def validate_unique_pages(cls, pages: list[str]) -> list[str]:
+        if len(pages) != len(set(pages)):
+            raise ValueError("Pages must not contain duplicates")
+        return pages
+
+
+def _settings_dict(settings: AppSettings) -> dict:
+    return settings.model_dump(mode="json", by_alias=True)
+
+
+def _write_settings_unlocked(settings: dict) -> None:
+    SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = SETTINGS_PATH.with_name(
+        f".{SETTINGS_PATH.name}.{uuid.uuid4().hex}.tmp"
+    )
+    try:
+        temporary_path.write_text(
+            json.dumps(settings, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        temporary_path.replace(SETTINGS_PATH)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
+def _load_app_settings() -> dict:
+    with SETTINGS_LOCK:
+        try:
+            data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            settings = _settings_dict(
+                AppSettings(
+                    pages=[
+                        "dashboard",
+                        "launcher",
+                        "media",
+                        "energy",
+                        "settings",
+                    ]
+                )
+            )
+            _write_settings_unlocked(settings)
+            return settings
+        except json.JSONDecodeError as error:
+            raise RuntimeError(f"Invalid JSON in {SETTINGS_PATH}") from error
+
+        try:
+            return _settings_dict(AppSettings.model_validate(data))
+        except ValidationError as error:
+            raise RuntimeError(f"Invalid settings in {SETTINGS_PATH}") from error
+
+
+def _save_app_settings(settings: dict) -> None:
+    validated_settings = _settings_dict(AppSettings.model_validate(settings))
+    with SETTINGS_LOCK:
+        _write_settings_unlocked(validated_settings)
+
+
+class SettingsConnectionManager:
+    def __init__(self):
+        self._clients: dict[
+            int,
+            tuple[asyncio.AbstractEventLoop, asyncio.Queue],
+        ] = {}
+        self._lock = threading.Lock()
+
+    def register(self, websocket: WebSocket) -> tuple[int, asyncio.Queue]:
+        client_id = id(websocket)
+        queue = asyncio.Queue(maxsize=1)
+        with self._lock:
+            self._clients[client_id] = (asyncio.get_running_loop(), queue)
+        return client_id, queue
+
+    def unregister(self, client_id: int) -> None:
+        with self._lock:
+            self._clients.pop(client_id, None)
+
+    def broadcast(self, settings: dict) -> None:
+        with self._lock:
+            clients = list(self._clients.items())
+
+        event = {"type": "settings_updated", "settings": settings}
+        if clients:
+            event.update(_collect_stats(cpu_interval=0))
+
+        for client_id, (loop, queue) in clients:
+            def enqueue_latest(target_queue=queue, payload=event):
+                if target_queue.full():
+                    target_queue.get_nowait()
+                target_queue.put_nowait(payload)
+
+            try:
+                loop.call_soon_threadsafe(enqueue_latest)
+            except RuntimeError:
+                self.unregister(client_id)
+
+
+SETTINGS_CONNECTIONS = SettingsConnectionManager()
 
 
 DEFAULT_APPS = [
@@ -416,6 +639,188 @@ def get_stats():
     return _collect_stats(cpu_interval=0.2)
 
 
+def _media_path(filename: str) -> Path:
+    if MEDIA_FILENAME_PATTERN.fullmatch(filename) is None:
+        raise HTTPException(status_code=400, detail="Nombre de archivo multimedia no válido")
+    return MEDIA_DIRECTORY / filename
+
+
+@app.get("/settings", dependencies=[Depends(require_token)])
+def get_app_settings():
+    return _load_app_settings()
+
+
+@app.put("/settings", dependencies=[Depends(require_token)])
+def update_app_settings(settings: AppSettings):
+    settings_data = _settings_dict(settings)
+    background_filename = settings_data["background"]["filename"]
+
+    try:
+        with SETTINGS_LOCK:
+            if (
+                background_filename is not None
+                and not _media_path(background_filename).is_file()
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="No se encontró el fondo multimedia",
+                )
+            _save_app_settings(settings_data)
+    except OSError as error:
+        logger.exception("No se pudieron guardar los ajustes")
+        raise HTTPException(
+            status_code=500,
+            detail="No se pudieron guardar los ajustes.",
+        ) from error
+
+    SETTINGS_CONNECTIONS.broadcast(settings_data)
+    return settings_data
+
+
+@app.post("/settings/background", dependencies=[Depends(require_token)])
+async def upload_background(file: UploadFile = File(...)):
+    original_name = file.filename or ""
+    extension = Path(original_name).suffix.lower()
+    if extension not in IMAGE_EXTENSIONS | VIDEO_EXTENSIONS:
+        await file.close()
+        raise HTTPException(
+            status_code=415,
+            detail="Formato no permitido. Usa PNG, JPG, WEBP, GIF, MP4 o WEBM.",
+        )
+
+    background_type = (
+        "gif"
+        if extension == ".gif"
+        else "video"
+        if extension in VIDEO_EXTENSIONS
+        else "image"
+    )
+    max_bytes = (
+        MAX_VIDEO_UPLOAD_BYTES
+        if background_type == "video"
+        else MAX_IMAGE_UPLOAD_BYTES
+    )
+    MEDIA_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    file_id = uuid.uuid4().hex
+    filename = f"{file_id}{extension}"
+    temporary_path = MEDIA_DIRECTORY / f".{file_id}.upload"
+    final_path = _media_path(filename)
+    size = 0
+
+    try:
+        with temporary_path.open("xb") as destination:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="El archivo supera el tamaño máximo permitido.",
+                    )
+                destination.write(chunk)
+        if size == 0:
+            raise HTTPException(status_code=400, detail="El archivo está vacío.")
+        temporary_path.replace(final_path)
+    except OSError as error:
+        logger.exception("No se pudo guardar el fondo multimedia")
+        raise HTTPException(
+            status_code=500,
+            detail="No se pudo guardar el fondo multimedia.",
+        ) from error
+    finally:
+        await file.close()
+        temporary_path.unlink(missing_ok=True)
+
+    try:
+        with SETTINGS_LOCK:
+            settings_data = _load_app_settings()
+            previous_filename = settings_data["background"]["filename"]
+            settings_data["background"]["type"] = background_type
+            settings_data["background"]["filename"] = filename
+            _save_app_settings(settings_data)
+    except OSError as error:
+        final_path.unlink(missing_ok=True)
+        logger.exception("No se pudieron guardar los ajustes del fondo")
+        raise HTTPException(
+            status_code=500,
+            detail="No se pudieron guardar los ajustes del fondo.",
+        ) from error
+
+    if previous_filename and previous_filename != filename:
+        try:
+            _media_path(previous_filename).unlink(missing_ok=True)
+        except OSError:
+            logger.exception("No se pudo eliminar el fondo multimedia anterior")
+
+    SETTINGS_CONNECTIONS.broadcast(settings_data)
+    return settings_data
+
+
+@app.delete("/settings/background", dependencies=[Depends(require_token)])
+def delete_background():
+    with SETTINGS_LOCK:
+        settings_data = _load_app_settings()
+        previous_filename = settings_data["background"]["filename"]
+        previous_path = (
+            _media_path(previous_filename) if previous_filename is not None else None
+        )
+        tombstone_path = None
+        if previous_path is not None and previous_path.exists():
+            tombstone_path = MEDIA_DIRECTORY / f".{uuid.uuid4().hex}.deleting"
+            try:
+                previous_path.replace(tombstone_path)
+            except OSError as error:
+                logger.exception("No se pudo preparar la eliminación del fondo")
+                raise HTTPException(
+                    status_code=500,
+                    detail="No se pudo eliminar el fondo multimedia.",
+                ) from error
+
+        settings_data["background"]["type"] = "none"
+        settings_data["background"]["filename"] = None
+        try:
+            _save_app_settings(settings_data)
+        except OSError as error:
+            logger.exception("No se pudieron guardar los ajustes sin fondo")
+            if tombstone_path is not None and previous_path is not None:
+                try:
+                    tombstone_path.replace(previous_path)
+                except OSError as rollback_error:
+                    logger.exception("No se pudo restaurar el archivo de fondo")
+                    raise HTTPException(
+                        status_code=500,
+                        detail="No se pudieron guardar los ajustes ni restaurar el fondo.",
+                    ) from rollback_error
+            raise HTTPException(
+                status_code=500,
+                detail="No se pudieron guardar los ajustes sin fondo.",
+            ) from error
+
+        if tombstone_path is not None:
+            try:
+                tombstone_path.unlink()
+            except OSError as error:
+                logger.exception("No se pudo eliminar el archivo de fondo")
+                raise HTTPException(
+                    status_code=500,
+                    detail="Los ajustes se actualizaron, pero no se pudo borrar el archivo.",
+                ) from error
+
+    SETTINGS_CONNECTIONS.broadcast(settings_data)
+    return settings_data
+
+
+@app.get("/media/{filename}", dependencies=[Depends(require_token)])
+def get_media(filename: str):
+    media_path = _media_path(filename)
+    if not media_path.is_file():
+        raise HTTPException(status_code=404, detail="Archivo multimedia no encontrado")
+    return FileResponse(
+        media_path,
+        filename=filename,
+        media_type=mimetypes.guess_type(filename)[0] or "application/octet-stream",
+    )
+
+
 @app.websocket("/ws/stats")
 async def websocket_stats(websocket: WebSocket):
     origin = websocket.headers.get("origin")
@@ -442,13 +847,18 @@ async def websocket_stats(websocket: WebSocket):
         return
 
     await websocket.accept(subprotocol="pocketpc" if "pocketpc" in subprotocols else None)
+    client_id, settings_queue = SETTINGS_CONNECTIONS.register(websocket)
     try:
         while True:
-            data = await asyncio.to_thread(_collect_stats, None)
+            try:
+                data = await asyncio.wait_for(settings_queue.get(), timeout=1)
+            except asyncio.TimeoutError:
+                data = await asyncio.to_thread(_collect_stats, None)
             await websocket.send_json(data)
-            await asyncio.sleep(1)
     except WebSocketDisconnect:
         logger.info("Cliente móvil desconectado")
+    finally:
+        SETTINGS_CONNECTIONS.unregister(client_id)
 
 
 # 2. ABRIR APLICACIONES
@@ -607,10 +1017,110 @@ def power_control(request: PowerRequest):
     return {"mensaje": f"Acción de energía ejecutada: {request.action}"}
 
 
-if __name__ == "__main__":
-    uvicorn.run(
-        app,
-        host=SETTINGS["host"],
-        port=SETTINGS["port"],
-        log_level="info",
+def _create_tray_image():
+    image = Image.new("RGBA", (64, 64), (15, 23, 42, 255))
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle(
+        (8, 8, 56, 56),
+        radius=10,
+        fill=(59, 130, 246, 255),
     )
+    draw.rounded_rectangle(
+        (17, 18, 47, 40),
+        radius=3,
+        outline=(255, 255, 255, 255),
+        width=3,
+    )
+    draw.line((24, 47, 40, 47), fill=(255, 255, 255, 255), width=3)
+    draw.line((32, 40, 32, 47), fill=(255, 255, 255, 255), width=3)
+    return image
+
+
+def _toggle_console():
+    if os.name != "nt":
+        raise RuntimeError("La consola solo puede alternarse en Windows.")
+    window = ctypes.windll.kernel32.GetConsoleWindow()
+    if not window:
+        raise RuntimeError("No se encontró una ventana de consola.")
+    visible = ctypes.windll.user32.IsWindowVisible(window)
+    ctypes.windll.user32.ShowWindow(window, 0 if visible else 5)
+
+
+def _open_scripts_directory():
+    if os.name != "nt":
+        raise RuntimeError("La carpeta de scripts solo puede abrirse en Windows.")
+    SCRIPTS_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    os.startfile(str(SCRIPTS_DIRECTORY))
+
+
+def _show_tray_error(message):
+    logger.error("%s", message)
+    if os.name == "nt":
+        ctypes.windll.user32.MessageBoxW(None, message, "Pocket PC", 0x10)
+
+
+def _toggle_console_from_menu(icon, item):
+    try:
+        _toggle_console()
+    except (AttributeError, OSError, RuntimeError) as error:
+        _show_tray_error(f"No se pudo alternar la consola: {error}")
+
+
+def _open_scripts_from_menu(icon, item):
+    try:
+        _open_scripts_directory()
+    except (OSError, RuntimeError) as error:
+        _show_tray_error(f"No se pudo abrir la carpeta de scripts: {error}")
+
+
+def _exit_from_menu(icon, item, server):
+    server.should_exit = True
+    icon.stop()
+
+
+def _wait_for_server_startup(server, server_thread):
+    while server_thread.is_alive() and not server.started:
+        server_thread.join(timeout=0.05)
+    if not server.started:
+        server_thread.join()
+        raise RuntimeError("El servidor Uvicorn no pudo iniciar.")
+
+
+def run_with_tray():
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host=SETTINGS["host"],
+            port=SETTINGS["port"],
+            log_level="info",
+        )
+    )
+    server_thread = threading.Thread(
+        target=server.run,
+        name="pocket-pc-api",
+    )
+    icon = pystray.Icon(
+        "Pocket PC",
+        _create_tray_image(),
+        "Pocket PC",
+        menu=pystray.Menu(
+            pystray.MenuItem("Mostrar / ocultar consola", _toggle_console_from_menu),
+            pystray.MenuItem("Abrir carpeta de scripts", _open_scripts_from_menu),
+            pystray.MenuItem(
+                "Salir",
+                lambda icon, item: _exit_from_menu(icon, item, server),
+            ),
+        ),
+    )
+
+    server_thread.start()
+    try:
+        _wait_for_server_startup(server, server_thread)
+        icon.run()
+    finally:
+        server.should_exit = True
+        server_thread.join()
+
+
+if __name__ == "__main__":
+    run_with_tray()

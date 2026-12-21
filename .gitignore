@@ -9,6 +9,8 @@ env/
 *.log
 pc_agent/config.json
 pc_agent/apps.json
+pc_agent/settings.json
+pc_agent/media/
 pc_agent/scripts/
 pc_agent/.venv/
 pc_agent/build/

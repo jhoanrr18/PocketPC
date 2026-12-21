@@ -1,0 +1,37 @@
+{
+  "theme": {
+    "preset": "neon",
+    "colors": [
+      "#00F5D4",
+      "#9B5DE5",
+      "#F15BB5"
+    ],
+    "oledMode": false
+  },
+  "background": {
+    "type": "none",
+    "filename": null,
+    "opacity": 0.45,
+    "blur": 6.0
+  },
+  "accessibility": {
+    "textScale": 1.0,
+    "highContrast": false,
+    "reduceMotion": false,
+    "haptics": true
+  },
+  "pages": [
+    "dashboard",
+    "launcher",
+    "media",
+    "energy",
+    "settings"
+  ],
+  "widgets": {
+    "showCpu": true,
+    "showRam": true,
+    "showThreads": true,
+    "showDisk": true,
+    "showPing": true
+  }
+}
