@@ -2,7 +2,65 @@ const { app, BrowserWindow, ipcMain, dialog } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const WebSocket = require("ws");
-let win, socket, retry, credentials;
+let win, socket, retry, credentials, agent;
+function agentDirectory() {
+  return path.join(app.getPath("userData"), "agent");
+}
+async function launchAgent() {
+  const dir = agentDirectory();
+  const file = path.join(dir, "config.json");
+  if (!agent) {
+    fs.mkdirSync(dir, { recursive: true });
+    const exe = path.join(dir, "PocketPCAgent.exe");
+    try {
+      fs.copyFileSync(
+        path.join(process.resourcesPath, "PocketPCAgent.exe"),
+        exe,
+      );
+    } catch {
+      throw Error(
+        "No se pudo preparar el agente incluido. Si ya está abierto, selecciona su config.json o pulsa Reintentar.",
+      );
+    }
+    agent = require("node:child_process").spawn(exe, [], {
+      cwd: dir,
+      windowsHide: true,
+      detached: true,
+      stdio: "ignore",
+    });
+    agent.once("exit", () => {
+      agent = undefined;
+    });
+    agent.once("error", () => {
+      agent = undefined;
+    });
+    agent.unref();
+  }
+  for (let i = 0; i < 80; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    if (!agent) break;
+    if (!fs.existsSync(file)) continue;
+    try {
+      const local = config(file);
+      const pong = await fetch(
+        "http://127.0.0.1:" + local.port + "/system/ping",
+        {
+          headers: { "X-Token": local.token },
+          redirect: "error",
+          signal: AbortSignal.timeout(1000),
+        },
+      );
+      if (!pong.ok) continue;
+      credentials = local;
+      fs.writeFileSync(path.join(app.getPath("userData"), "agent-path"), file);
+      connect();
+      return true;
+    } catch {}
+  }
+  throw Error(
+    "No se pudo iniciar el agente. Si ya está abierto, selecciona su config.json.",
+  );
+}
 function config(file) {
   const { token, port = 8000 } = JSON.parse(fs.readFileSync(file, "utf8"));
   if (
@@ -57,6 +115,17 @@ const routes = {
 ipcMain.handle("request", async (e, key, value) => {
   if (e.senderFrame !== win.webContents.mainFrame)
     throw Error("Origen desconocido");
+  if (key === "bundled")
+    return (
+      app.isPackaged &&
+      fs.existsSync(path.join(process.resourcesPath, "PocketPCAgent.exe"))
+    );
+  if (key === "launch" && app.isPackaged) return launchAgent();
+  if (key === "retry") {
+    loadCredentials();
+    connect();
+    return true;
+  }
   if (key === "config") {
     const result = await dialog.showOpenDialog(win, {
       filters: [{ name: "config.json", extensions: ["json"] }],
@@ -115,13 +184,15 @@ ipcMain.handle("request", async (e, key, value) => {
     };
   return response.status === 204 ? null : response.json();
 });
-app.whenReady().then(async () => {
+function loadCredentials() {
+  credentials = undefined;
   const saved = app.getPath("userData") + "/agent-path";
   const base = app.isPackaged
     ? path.dirname(process.execPath)
     : app.getAppPath();
   for (const file of [
     fs.existsSync(saved) && fs.readFileSync(saved, "utf8"),
+    path.join(agentDirectory(), "config.json"),
     path.join(base, "../pc_agent/config.json"),
     path.join(base, "config.json"),
     path.basename(base) === "PocketPCAdmin-win32-x64" &&
@@ -134,6 +205,9 @@ app.whenReady().then(async () => {
       } catch {}
     }
   }
+}
+app.whenReady().then(async () => {
+  loadCredentials();
   win = new BrowserWindow({
     width: 1220,
     height: 820,

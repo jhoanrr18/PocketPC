@@ -1,8 +1,15 @@
+import java.security.KeyStore
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val signingDir = file(System.getProperty("user.home") + "/.pocketpc-signing")
+val releaseStore = signingDir.resolve("release.jks")
+val releasePassword = signingDir.resolve("password.txt").takeIf { it.isFile }?.readText()?.trim()
 
 android {
     namespace = "com.example.pocket_pc_mobile"
@@ -15,27 +22,48 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        // Keep the installed package identity and Android 7.0 support.
         applicationId = "com.example.pocket_pc_mobile"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        minSdk = 24
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
-    buildTypes {
-        release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+    signingConfigs {
+        create("release") {
+            storeFile = releaseStore
+            storePassword = releasePassword
+            keyAlias = "pocketpc"
+            keyPassword = releasePassword
+            storeType = "JKS"
         }
     }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+}
+
+tasks.register("verifyReleaseIdentity") {
+    doLast {
+        check(releaseStore.isFile && !releasePassword.isNullOrEmpty()) {
+            "Faltan release.jks o password.txt en ~/.pocketpc-signing"
+        }
+        val store = KeyStore.getInstance("JKS")
+        releaseStore.inputStream().use { store.load(it, releasePassword!!.toCharArray()) }
+        val digest = MessageDigest.getInstance("SHA-256")
+        val fingerprint = digest.digest(store.getCertificate("pocketpc").encoded)
+            .joinToString("") { "%02X".format(it) }
+        check(fingerprint == "F421612C6622D98212F879D9B9E8F3EE29E1E9129397BB1C43E34892C3085A30") {
+            "La firma no coincide con el certificado de Pocket PC."
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn("verifyReleaseIdentity")
 }
 
 kotlin {

@@ -1,3 +1,4 @@
+param([string]$OutputDirectory = '.\dist')
 $ErrorActionPreference = 'Stop'
 $agentDirectory = Split-Path -Parent $MyInvocation.MyCommand.Path
 Push-Location $agentDirectory
@@ -22,8 +23,10 @@ try {
         --clean `
         --onefile `
         --console `
+        --hidden-import pystray._win32 `
+        --hidden-import uvicorn.protocols.websockets.websockets_impl `
         --name PocketPCAgent `
-        --distpath .\dist `
+        --distpath $OutputDirectory `
         --workpath .\build\work `
         --specpath .\build\spec `
         .\main.py

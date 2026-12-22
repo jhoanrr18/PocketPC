@@ -17,6 +17,19 @@ class PairingTests(unittest.TestCase):
         self.assertEqual(payload["token"], agent.SETTINGS["token"])
         self.assertTrue(qr.get_matrix())
 
+    def test_legacy_windows_console_does_not_abort_startup(self):
+        class LegacyConsole(io.TextIOWrapper):
+            def isatty(self):
+                return True
+
+        output = LegacyConsole(io.BytesIO(), encoding="cp1252")
+        with (
+            patch.object(agent.sys, "stdout", output),
+            patch.object(agent, "_local_ipv4_addresses", return_value=["192.168.1.15"]),
+            self.assertLogs(agent.logger, level="WARNING"),
+        ):
+            agent.print_pairing_qr()
+
     def test_terminal_generator_prints_qr_without_plain_token(self):
         class InteractiveOutput(io.StringIO):
             def isatty(self):

@@ -51,6 +51,8 @@ export default function App() {
   const [net, network] = useState<Record<string, string>>({});
   const [ping, latency] = useState<number>();
   const [apps, list] = useState<Shortcut[]>([]);
+  const [bundled, available] = useState(false);
+  const [starting, waiting] = useState(false);
   const [startup, login] = useState<boolean | null>(null);
   function fail(e: unknown) {
     warn(
@@ -79,8 +81,19 @@ export default function App() {
   }
   useEffect(() => {
     refresh();
+    request("bundled").then(available).catch(fail);
     request("startup").then(login).catch(fail);
-    return watch(live, store.receive, refresh);
+    return watch(
+      (event) => {
+        live(event);
+        if (!event) {
+          set(undefined);
+          display("");
+        }
+      },
+      store.receive,
+      refresh,
+    );
   }, []);
   useEffect(() => {
     if (section === "Wi-Fi & Tailscale" || section === "Consola / Agente")
@@ -492,9 +505,33 @@ export default function App() {
             ) : (
               <article>
                 <h2>Conecta el agente local</h2>
-                <p>Inicia pc_agent y selecciona su archivo de configuración.</p>
+                <p>
+                  El agente local no responde. Inicia PocketPCAgent.exe o
+                  selecciona el config.json del agente que ya está abierto.
+                </p>
                 {config}
-                <button onClick={refresh}>Reintentar</button>
+                <button
+                  disabled={starting}
+                  onClick={() => request("retry").then(refresh).catch(fail)}
+                >
+                  Reintentar
+                </button>
+                {bundled && (
+                  <button
+                    className="primary"
+                    disabled={starting}
+                    onClick={() => {
+                      waiting(true);
+                      warn("");
+                      request("launch")
+                        .then(refresh)
+                        .catch(fail)
+                        .finally(() => waiting(false));
+                    }}
+                  >
+                    {starting ? "Iniciando…" : "Iniciar agente incluido"}
+                  </button>
+                )}
               </article>
             )}
           </section>

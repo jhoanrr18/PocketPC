@@ -7,7 +7,9 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "start": "npm run build && electron .",
-    "package": "npm run build && node package-win.cjs"
+    "package": "npm run build && electron-builder --win nsis --x64 --publish never",
+    "package:portable": "npm run build && node package-win.cjs",
+    "prepackage": "node prepare-agent.cjs"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
@@ -15,6 +17,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "lucide-react": "^1.95.0",
     "prettier": "^3.10.3",
     "react": "^19.3.1",
@@ -25,5 +28,42 @@
   },
   "dependencies": {
     "ws": "^8.23.4"
+  },
+  "description": "Centro de administración de Pocket PC",
+  "author": "Pocket PC",
+  "build": {
+    "appId": "com.jhoanrr18.pocketpc.admin",
+    "productName": "Pocket PC",
+    "directories": {
+      "output": "release/installer"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../pc_agent/dist/verified/PocketPCAgent.exe",
+        "to": "PocketPCAgent.exe"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "executableName": "PocketPCAdmin",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "artifactName": "PocketPC-Setup.exe",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Pocket PC",
+      "runAfterFinish": false
+    }
   }
 }

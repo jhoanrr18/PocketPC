@@ -1,5 +1,6 @@
 import asyncio
 import ctypes
+from contextlib import asynccontextmanager
 import ipaddress
 import io
 import json
@@ -43,7 +44,18 @@ from pydantic import (
     model_validator,
 )
 
-app = FastAPI(title="Pocket PC - Control del computador")
+
+@asynccontextmanager
+async def agent_lifespan(application: FastAPI):
+    logger.info("Token de acceso almacenado localmente en %s", CONFIG_PATH)
+    logger.info("Ajustes de Pocket PC almacenados localmente en %s", SETTINGS_PATH)
+    _load_app_settings()
+    SCRIPTS_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    print_pairing_qr()
+    yield
+
+
+app = FastAPI(title="Pocket PC - Control del computador", lifespan=agent_lifespan)
 logger = logging.getLogger(__name__)
 WEB_ORIGIN_REGEX = (
     r"^http://(?:localhost|127\.0\.0\.1|"
@@ -131,14 +143,6 @@ def require_token(x_token: str | None = Header(default=None, alias="X-Token")):
         raise HTTPException(status_code=401, detail="Token inválido o ausente")
 
 
-@app.on_event("startup")
-async def log_token_location():
-    logger.info("Token de acceso almacenado localmente en %s", CONFIG_PATH)
-    logger.info("Ajustes de Pocket PC almacenados localmente en %s", SETTINGS_PATH)
-    _load_app_settings()
-    print_pairing_qr()
-
-
 def _local_ipv4_addresses():
     addresses = {
         address.address
@@ -215,13 +219,17 @@ def print_pairing_qr():
     if not addresses:
         logger.warning("No se encontraron direcciones IPv4 para emparejar.")
         return
-    if not sys.stdout.isatty():
+    if sys.stdout is None or not sys.stdout.isatty():
         logger.info("QR de emparejamiento omitido: la salida no es una terminal interactiva.")
         return
 
     for ip in addresses:
-        print(f"\nEscanea este QR desde Pocket PC ({ip}:{SETTINGS['port']}):")
-        _pairing_qr(ip).print_ascii(invert=True)
+        try:
+            print(f"\nEscanea este QR desde Pocket PC ({ip}:{SETTINGS['port']}):")
+            _pairing_qr(ip).print_ascii(invert=True)
+        except (UnicodeError, OSError):
+            logger.warning("Consola sin soporte para QR. Usa Mostrar QR en Pocket PC.")
+            return
 
 
 # Modelos para recibir acciones
