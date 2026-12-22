@@ -12,59 +12,103 @@ void main() {
     final theme = ThemePresets.buildTheme(settings);
 
     expect(theme.scaffoldBackgroundColor, const Color(0xFF000000));
-    expect(
-      theme.cardTheme.color,
-      Color.alphaBlend(
-        const Color(0xFF9B5DE5).withValues(alpha: 0.26),
-        const Color(0xFF1E293B),
+    expect(theme.cardTheme.color, const Color(0xFFF15BB5));
+  });
+
+  test('makes pastel tones visible on the canvas and cards', () {
+    const settings = AppSettings(
+      theme: ThemeSettings(
+        preset: 'pastel',
+        colors: ['#FFB5A7', '#FCD5CE', '#B5EAD7'],
       ),
+    );
+
+    final theme = ThemePresets.buildTheme(settings);
+
+    expect(theme.scaffoldBackgroundColor, const Color(0xFFB5EAD7));
+    expect(theme.cardTheme.color, const Color(0xFFB5EAD7));
+  });
+
+  test('assigns each custom palette color to its fixed UI role', () {
+    const settings = AppSettings(
+      theme: ThemeSettings(
+        preset: 'custom',
+        colors: ['#FF0055', '#00F5D4', '#9B5DE5'],
+      ),
+    );
+
+    final theme = ThemePresets.buildTheme(settings);
+    final selectedIcon = theme.navigationBarTheme.iconTheme!.resolve({
+      WidgetState.selected,
+    });
+
+    expect(theme.scaffoldBackgroundColor, const Color(0xFF9B5DE5));
+    expect(theme.cardTheme.color, const Color(0xFF9B5DE5));
+    expect(theme.cardTheme.shape, isA<RoundedRectangleBorder>());
+    final cardShape = theme.cardTheme.shape! as RoundedRectangleBorder;
+    expect(
+      cardShape.side.color,
+      const Color(0xFF00F5D4).withValues(alpha: 0.72),
+    );
+    expect(
+      theme.navigationBarTheme.indicatorColor,
+      const Color(0xFF00F5D4).withValues(alpha: 0.20),
+    );
+    expect(selectedIcon?.color, const Color(0xFF00F5D4));
+    expect(
+      theme.navigationRailTheme.selectedIconTheme?.color,
+      const Color(0xFF00F5D4),
+    );
+    final titleStyle = theme.textTheme.titleLarge!;
+    expect(titleStyle.color, const Color(0xFF00F5D4));
+    expect(theme.colorScheme.primary, const Color(0xFFFF0055));
+    expect(theme.colorScheme.secondary, const Color(0xFF00F5D4));
+    expect(
+      theme.switchTheme.trackColor!.resolve({WidgetState.selected}),
+      const Color(0xFFFF0055).withValues(alpha: 0.78),
+    );
+    final focusedBorder =
+        theme.inputDecorationTheme.focusedBorder! as OutlineInputBorder;
+    expect(focusedBorder.borderSide.color, const Color(0xFF00F5D4));
+    final enabledBorder =
+        theme.inputDecorationTheme.enabledBorder! as OutlineInputBorder;
+    expect(
+      enabledBorder.borderSide.color,
+      const Color(0xFF00F5D4).withValues(alpha: 0.72),
+    );
+    expect(
+      theme.filledButtonTheme.style!.backgroundColor!.resolve({}),
+      const Color(0xFFFF0055),
+    );
+    expect(
+      theme.elevatedButtonTheme.style!.backgroundColor!.resolve({}),
+      const Color(0xFFFF0055),
     );
   });
 
-  test(
-    'tints the non-OLED surfaces and navigation with the selected palette',
-    () {
-      const settings = AppSettings(
-        theme: ThemeSettings(
-          preset: 'custom',
-          colors: ['#FF0055', '#00F5D4', '#9B5DE5'],
-        ),
-      );
+  test('uses the media image instead of the color-3 scaffold fill', () {
+    const settings = AppSettings(
+      theme: ThemeSettings(
+        preset: 'custom',
+        colors: ['#FF0055', '#00F5D4', '#9B5DE5'],
+      ),
+      background: BackgroundSettings(
+        type: 'image',
+        filename: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png',
+      ),
+    );
 
-      final theme = ThemePresets.buildTheme(settings);
-      final selectedIcon = theme.navigationBarTheme.iconTheme!.resolve({
-        WidgetState.selected,
-      });
-      final expectedBackground = Color.alphaBlend(
-        const Color(0xFF00F5D4).withValues(alpha: 0.16),
-        const Color(0xFF0F172A),
-      );
-      final expectedCard = Color.alphaBlend(
-        const Color(0xFF00F5D4).withValues(alpha: 0.26),
-        const Color(0xFF1E293B),
-      );
-
-      expect(theme.scaffoldBackgroundColor, expectedBackground);
-      expect(theme.cardTheme.color, expectedCard);
-      expect(theme.cardTheme.shape, isA<RoundedRectangleBorder>());
-      final cardShape = theme.cardTheme.shape! as RoundedRectangleBorder;
-      expect(
-        cardShape.side.color,
-        const Color(0xFF9B5DE5).withValues(alpha: 0.72),
-      );
-      expect(theme.navigationBarTheme.indicatorColor, isNotNull);
-      expect(selectedIcon?.color, const Color(0xFFF1F5F9));
-      expect(theme.colorScheme.primary, const Color(0xFFFF0055));
-      expect(theme.colorScheme.secondary, const Color(0xFF00F5D4));
-      final focusedBorder =
-          theme.inputDecorationTheme.focusedBorder! as OutlineInputBorder;
-      expect(focusedBorder.borderSide.color, const Color(0xFF9B5DE5));
-      expect(
-        theme.filledButtonTheme.style!.backgroundColor!.resolve({}),
-        const Color(0xFFFF0055),
-      );
-    },
-  );
+    expect(
+      ThemePresets.buildTheme(settings).scaffoldBackgroundColor,
+      Colors.transparent,
+    );
+    expect(
+      ThemePresets.buildTheme(
+        settings.copyWith(theme: settings.theme.copyWith(oledMode: true)),
+      ).scaffoldBackgroundColor,
+      const Color(0xFF000000),
+    );
+  });
 
   test('chooses readable foreground colors for light and dark accents', () {
     expect(

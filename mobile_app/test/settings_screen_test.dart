@@ -1,6 +1,9 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pocket_pc_mobile/core/services/api_service.dart';
 import 'package:pocket_pc_mobile/models/app_settings.dart';
 import 'package:pocket_pc_mobile/screens/settings_screen.dart';
 
@@ -26,7 +29,10 @@ void main() {
     await tester.pumpWidget(
       _settingsHarness(
         onChanged: (settings) => changedSettings = settings,
-        onPersist: (settings) async => persistedSettings = settings,
+        onPersist: (settings) async {
+          persistedSettings = settings;
+          return true;
+        },
       ),
     );
 
@@ -68,8 +74,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('setting-theme')));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Botones · HEX'), findsOneWidget);
-    expect(find.byTooltip('Fondo y contenedores · HEX'), findsOneWidget);
-    expect(find.byTooltip('Bordes y sidebar · HEX'), findsOneWidget);
+    expect(find.byTooltip('Letras, contornos y sidebar · HEX'), findsOneWidget);
+    expect(find.byTooltip('Relleno y fondo · HEX'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('theme-color-spot-0')));
     await tester.pumpAndSettle();
 
@@ -132,6 +138,99 @@ void main() {
       isTrue,
     );
     expect(find.byKey(const ValueKey('edited-palette-label')), findsOneWidget);
+  });
+
+  testWidgets('keeps Minimal/Simple selected while editing a color', (
+    tester,
+  ) async {
+    AppSettings? changedSettings;
+    await tester.pumpWidget(
+      _settingsHarness(
+        settings: const AppSettings(
+          theme: ThemeSettings(
+            preset: 'simple',
+            colors: ['#3B82F6', '#172033', '#64748B'],
+          ),
+        ),
+        onChanged: (settings) => changedSettings = settings,
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('setting-theme')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('theme-color-spot-0')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('color-hex-input')),
+      '#AABBCC',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('color-picker-apply')));
+    await tester.pumpAndSettle();
+
+    expect(changedSettings?.theme.preset, 'simple');
+    expect(changedSettings?.theme.colors.first, '#AABBCC');
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Minimal/Simple'))
+          .selected,
+      isTrue,
+    );
+  });
+
+  testWidgets('uses the fixed three-color roles in the theme preview', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_settingsHarness());
+    await tester.tap(find.byKey(const ValueKey('setting-theme')));
+    await tester.pumpAndSettle();
+
+    final preview = tester.widget<Container>(
+      find.byKey(const ValueKey('theme-mini-preview')),
+    );
+    final decoration = preview.decoration! as BoxDecoration;
+    expect(decoration.color, const Color(0xFFF15BB5));
+    expect(decoration.border!.top.color, const Color(0xFF9B5DE5));
+    expect(
+      tester
+          .widget<CircleAvatar>(
+            find.descendant(
+              of: find.byKey(const ValueKey('theme-mini-preview')),
+              matching: find.byType(CircleAvatar),
+            ),
+          )
+          .backgroundColor,
+      const Color(0xFF00F5D4),
+    );
+    expect(
+      tester.widget<Text>(find.text('Pocket PC')).style?.color,
+      const Color(0xFF9B5DE5),
+    );
+    final button = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('theme-preview-button')),
+    );
+    expect(button.style!.backgroundColor!.resolve({}), const Color(0xFF00F5D4));
+  });
+
+  testWidgets('switches to Personalizado only when its chip is selected', (
+    tester,
+  ) async {
+    AppSettings? changedSettings;
+    await tester.pumpWidget(
+      _settingsHarness(onChanged: (settings) => changedSettings = settings),
+    );
+    await tester.tap(find.byKey(const ValueKey('setting-theme')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Personalizado'));
+    await tester.pump();
+
+    expect(changedSettings?.theme.preset, 'custom');
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Personalizado'))
+          .selected,
+      isTrue,
+    );
   });
 
   testWidgets('shows neon swatches and applies a neon color in place', (
@@ -205,19 +304,44 @@ void main() {
     expect(changedSettings, isNull);
     expect(find.text('Mantén al menos otra página visible.'), findsOneWidget);
   });
+
+  testWidgets('rolls back an optimistic setting when persistence fails', (
+    tester,
+  ) async {
+    AppSettings? changedSettings;
+    await tester.pumpWidget(
+      _settingsHarness(
+        onChanged: (settings) => changedSettings = settings,
+        onPersist: (_) async => false,
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('setting-oled-switch')));
+    await tester.pump();
+    expect(changedSettings?.theme.oledMode, isTrue);
+
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(changedSettings?.theme.oledMode, isFalse);
+    expect(
+      tester
+          .widget<Switch>(find.byKey(const ValueKey('setting-oled-switch')))
+          .value,
+      isFalse,
+    );
+  });
 }
 
 Widget _settingsHarness({
   AppSettings settings = const AppSettings(),
   ValueChanged<AppSettings>? onChanged,
-  Future<void> Function(AppSettings)? onPersist,
+  Future<bool> Function(AppSettings)? onPersist,
 }) {
   return MaterialApp(
     home: Scaffold(
       body: SettingsScreen(
         settings: settings,
         onSettingsChanged: onChanged ?? (_) {},
-        onPersistSettings: onPersist ?? (_) async {},
+        onPersistSettings: onPersist ?? (_) async => true,
         uploadBackground: (_) async => settings,
         deleteBackground: () async => settings,
         addressController: TextEditingController(),
@@ -227,6 +351,16 @@ Widget _settingsHarness({
         onConnect: () async {},
         onScanQr: () async {},
         onForget: () async {},
+        loadNetwork: () async => const SystemNetworkInfo(
+          localIpv4: '192.168.1.15',
+          localIpv4Addresses: ['192.168.1.15'],
+          port: 8000,
+          tailscaleActive: false,
+          tailscaleIpv4: null,
+        ),
+        loadPairingQr: () async => Uint8List(0),
+        measurePing: () async => 5,
+        openScripts: () async {},
       ),
     ),
   );

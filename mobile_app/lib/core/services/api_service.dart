@@ -17,6 +17,45 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+class SystemNetworkInfo {
+  const SystemNetworkInfo({
+    required this.localIpv4,
+    required this.localIpv4Addresses,
+    required this.port,
+    required this.tailscaleActive,
+    required this.tailscaleIpv4,
+  });
+
+  final String? localIpv4;
+  final List<String> localIpv4Addresses;
+  final int port;
+  final bool tailscaleActive;
+  final String? tailscaleIpv4;
+
+  factory SystemNetworkInfo.fromJson(Map<String, dynamic> json) {
+    final localIpv4 = json['local_ipv4'];
+    final addresses = json['local_ipv4_addresses'];
+    final port = json['port'];
+    final tailscaleActive = json['tailscale_active'];
+    final tailscaleIpv4 = json['tailscale_ipv4'];
+    if ((localIpv4 != null && localIpv4 is! String) ||
+        addresses is! List ||
+        addresses.any((address) => address is! String) ||
+        port is! int ||
+        tailscaleActive is! bool ||
+        (tailscaleIpv4 != null && tailscaleIpv4 is! String)) {
+      throw const FormatException('El PC devolvió un estado de red no válido.');
+    }
+    return SystemNetworkInfo(
+      localIpv4: localIpv4 as String?,
+      localIpv4Addresses: List<String>.from(addresses),
+      port: port,
+      tailscaleActive: tailscaleActive,
+      tailscaleIpv4: tailscaleIpv4 as String?,
+    );
+  }
+}
+
 class ApiService {
   ApiService({required this.baseUri, required this.token});
 
@@ -79,6 +118,45 @@ class ApiService {
       ),
     );
     return _decodeSettings(response);
+  }
+
+  Future<SystemNetworkInfo> getSystemNetwork() async {
+    final response = await _request(
+      () =>
+          http.get(baseUri.replace(path: '/system/network'), headers: _headers),
+    );
+    final data = _decodeResponse(response);
+    if (data is! Map) {
+      throw const FormatException('El PC devolvió un estado de red no válido.');
+    }
+    return SystemNetworkInfo.fromJson(Map<String, dynamic>.from(data));
+  }
+
+  Future<Uint8List> getPairingQr() async {
+    final response = await _request(
+      () => http.get(
+        baseUri.replace(path: '/system/pairing-qr'),
+        headers: _headers,
+      ),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      _decodeResponse(response);
+    }
+    return response.bodyBytes;
+  }
+
+  Future<void> openScriptsDirectory() async {
+    await _post('/system/open-scripts', const {});
+  }
+
+  Future<int> measurePing() async {
+    final stopwatch = Stopwatch()..start();
+    final response = await _request(
+      () => http.get(baseUri.replace(path: '/stats'), headers: _headers),
+    );
+    _decodeResponse(response);
+    stopwatch.stop();
+    return stopwatch.elapsedMilliseconds;
   }
 
   Future<Uint8List> getMediaBytes(String filename) async {

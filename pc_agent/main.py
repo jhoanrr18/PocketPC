@@ -1,5 +1,7 @@
 import asyncio
 import ctypes
+import ipaddress
+import io
 import json
 import logging
 import mimetypes
@@ -31,7 +33,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -146,6 +148,52 @@ def _local_ipv4_addresses():
         and not address.address.startswith(("127.", "169.254."))
     }
     return sorted(addresses)
+
+
+def _system_network_status():
+    tailscale_network = ipaddress.ip_network("100.64.0.0/10")
+    local_addresses = set()
+    tailscale_addresses = set()
+    interfaces = psutil.net_if_addrs()
+    interface_stats = psutil.net_if_stats()
+
+    for interface, addresses in interfaces.items():
+        stats = interface_stats.get(interface)
+        if stats is None or not stats.isup:
+            continue
+        for address in addresses:
+            if address.family != socket.AF_INET:
+                continue
+            try:
+                parsed_address = ipaddress.ip_address(address.address)
+            except ValueError:
+                continue
+            if parsed_address.is_loopback or parsed_address.is_link_local:
+                continue
+            if parsed_address in tailscale_network:
+                tailscale_addresses.add(str(parsed_address))
+            else:
+                local_addresses.add(str(parsed_address))
+
+    ordered_local_addresses = sorted(
+        local_addresses,
+        key=lambda address: int(ipaddress.ip_address(address)),
+    )
+    ordered_tailscale_addresses = sorted(
+        tailscale_addresses,
+        key=lambda address: int(ipaddress.ip_address(address)),
+    )
+    return {
+        "local_ipv4": (
+            ordered_local_addresses[0] if ordered_local_addresses else None
+        ),
+        "local_ipv4_addresses": ordered_local_addresses,
+        "port": SETTINGS["port"],
+        "tailscale_active": bool(ordered_tailscale_addresses),
+        "tailscale_ipv4": (
+            ordered_tailscale_addresses[0] if ordered_tailscale_addresses else None
+        ),
+    }
 
 
 def _pairing_payload(ip):
@@ -637,6 +685,60 @@ def _collect_stats(cpu_interval):
 @app.get("/stats", dependencies=[Depends(require_token)])
 def get_stats():
     return _collect_stats(cpu_interval=0.2)
+
+
+@app.get("/system/network", dependencies=[Depends(require_token)])
+def get_system_network():
+    try:
+        return _system_network_status()
+    except (OSError, psutil.Error) as error:
+        logger.exception("No se pudo consultar el estado de red")
+        raise HTTPException(
+            status_code=503,
+            detail="No se pudo consultar el estado de red.",
+        ) from error
+
+
+@app.get("/system/pairing-qr", dependencies=[Depends(require_token)])
+def get_pairing_qr():
+    network = _system_network_status()
+    local_ip = network["local_ipv4"]
+    if local_ip is None:
+        raise HTTPException(
+            status_code=503,
+            detail="No hay una dirección IPv4 local disponible para emparejar.",
+        )
+
+    image = _pairing_qr(local_ip).make_image(fill_color="black", back_color="white")
+    output = io.BytesIO()
+    image.save(output, format="PNG")
+    return Response(content=output.getvalue(), media_type="image/png")
+
+
+@app.post("/system/open-scripts", dependencies=[Depends(require_token)])
+def open_scripts_directory():
+    if os.name != "nt":
+        raise HTTPException(
+            status_code=501,
+            detail="Abrir la carpeta de scripts solo está disponible en Windows.",
+        )
+    if SCRIPTS_DIRECTORY.is_symlink() or not SCRIPTS_DIRECTORY.is_dir():
+        raise HTTPException(
+            status_code=404,
+            detail="La carpeta pc_agent/scripts no existe.",
+        )
+    try:
+        startfile = getattr(os, "startfile", None)
+        if startfile is None:
+            raise OSError("El Explorador de Windows no está disponible.")
+        startfile(str(SCRIPTS_DIRECTORY))
+    except OSError as error:
+        logger.exception("No se pudo abrir la carpeta de scripts")
+        raise HTTPException(
+            status_code=500,
+            detail="No se pudo abrir la carpeta de scripts.",
+        ) from error
+    return {"message": "Carpeta de scripts abierta."}
 
 
 def _media_path(filename: str) -> Path:

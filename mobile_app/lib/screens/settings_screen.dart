@@ -6,7 +6,9 @@ import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/theme_presets.dart';
+import '../core/services/api_service.dart';
 import '../models/app_settings.dart';
+import 'settings/desktop_settings_layout.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -22,12 +24,16 @@ class SettingsScreen extends StatefulWidget {
     required this.onConnect,
     required this.onScanQr,
     required this.onForget,
+    required this.loadNetwork,
+    required this.loadPairingQr,
+    required this.measurePing,
+    required this.openScripts,
     super.key,
   });
 
   final AppSettings settings;
   final ValueChanged<AppSettings> onSettingsChanged;
-  final Future<void> Function(AppSettings settings) onPersistSettings;
+  final Future<bool> Function(AppSettings settings) onPersistSettings;
   final Future<AppSettings?> Function(PlatformFile file) uploadBackground;
   final Future<AppSettings?> Function() deleteBackground;
   final TextEditingController addressController;
@@ -37,6 +43,10 @@ class SettingsScreen extends StatefulWidget {
   final Future<void> Function() onConnect;
   final Future<void> Function() onScanQr;
   final Future<void> Function() onForget;
+  final Future<SystemNetworkInfo> Function() loadNetwork;
+  final Future<Uint8List> Function() loadPairingQr;
+  final Future<int> Function() measurePing;
+  final Future<void> Function() openScripts;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -54,6 +64,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   final _filterController = TextEditingController();
   AppSettings _settings = const AppSettings();
+  AppSettings _confirmedSettings = const AppSettings();
   Timer? _persistTimer;
   AppSettings? _pendingSettings;
   bool _persisting = false;
@@ -62,6 +73,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _settings = widget.settings;
+    _confirmedSettings = widget.settings;
   }
 
   @override
@@ -69,6 +81,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.settings != widget.settings) {
       _settings = widget.settings;
+      if (_pendingSettings == null && !_persisting) {
+        _confirmedSettings = widget.settings;
+      }
     }
   }
 
@@ -80,9 +95,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _changeSettings(AppSettings settings) {
+    _pendingSettings = settings;
     setState(() => _settings = settings);
     widget.onSettingsChanged(settings);
-    _pendingSettings = settings;
     _persistTimer?.cancel();
     _persistTimer = Timer(const Duration(milliseconds: 350), _flushPending);
   }
@@ -94,7 +109,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
       while (_pendingSettings != null) {
         final settings = _pendingSettings!;
         _pendingSettings = null;
-        await widget.onPersistSettings(settings);
+        var persisted = false;
+        try {
+          persisted = await widget.onPersistSettings(settings);
+        } on ApiException catch (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('No se pudieron sincronizar los ajustes: $error'),
+              ),
+            );
+          }
+        } on FormatException catch (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('No se pudieron guardar los ajustes: $error'),
+              ),
+            );
+          }
+        }
+        if (!mounted) return;
+        if (persisted) {
+          _confirmedSettings = settings;
+        } else if (_pendingSettings == null) {
+          setState(() => _settings = _confirmedSettings);
+          widget.onSettingsChanged(_confirmedSettings);
+        }
       }
     } finally {
       _persisting = false;
@@ -126,10 +167,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 letterSpacing: 1.1,
                 fontWeight: FontWeight.w700,
-                color: ThemePresets.visibleAccent(
-                  Theme.of(context).colorScheme.primary,
-                  Theme.of(context).colorScheme.onSurface,
-                ),
+                color: Theme.of(context).colorScheme.secondary,
               ),
             ),
             const SizedBox(height: 8),
@@ -241,6 +279,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 900 ||
+            MediaQuery.sizeOf(context).width >= 900) {
+          return DesktopSettingsLayout(
+            settings: _settings,
+            onSettingsChanged: _changeSettings,
+            onEditStyles: _openThemeEditor,
+            onEditBackground: _openBackgroundEditor,
+            status: widget.status,
+            connecting: widget.connecting,
+            addressController: widget.addressController,
+            tokenController: widget.tokenController,
+            onConnect: widget.onConnect,
+            onScanQr: widget.onScanQr,
+            loadNetwork: widget.loadNetwork,
+            loadPairingQr: widget.loadPairingQr,
+            measurePing: widget.measurePing,
+            openScripts: widget.openScripts,
+            onForget: widget.onForget,
+          );
+        }
+        return _buildMobileSettings(context);
+      },
+    );
+  }
+
+  Widget _buildMobileSettings(BuildContext context) {
     final theme = _settings.theme;
     final accessibility = _settings.accessibility;
     final widgets = _settings.widgets;
@@ -650,14 +716,14 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
 
   String _colorLabel(int index) => switch (index) {
     0 => 'Botones',
-    1 => 'Fondo y contenedores',
-    _ => 'Bordes y sidebar',
+    1 => 'Letras, contornos y sidebar',
+    _ => 'Relleno y fondo',
   };
 
   String _colorShortLabel(int index) => switch (index) {
     0 => 'Botones',
-    1 => 'Fondo + tarjetas',
-    _ => 'Bordes + sidebar',
+    1 => 'Letras + bordes',
+    _ => 'Relleno + fondo',
   };
 
   Future<void> _openColorPicker(int index) async {
@@ -690,12 +756,8 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
         .toList();
     final colors = _settings.theme.colors.map(_parseColor).toList();
     final buttonColor = colors.first;
-    final pageColor = colors[1];
-    final borderColor = colors.length > 2 ? colors[2] : colors.first;
-    final previewBackground = Color.alphaBlend(
-      pageColor.withValues(alpha: 0.26),
-      const Color(0xFF1E293B),
-    );
+    final textAndBorderColor = colors[1];
+    final surfaceColor = colors.length > 2 ? colors[2] : colors[1];
     final hasEditedColors = visiblePalettes.every(
       (palette) =>
           palette.colors.map(_colorHex).join(',') !=
@@ -714,19 +776,13 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
           const Text('La vista previa se actualiza al instante.'),
           const SizedBox(height: 16),
           Container(
+            key: const ValueKey('theme-mini-preview'),
             width: double.infinity,
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
+              color: surfaceColor,
               borderRadius: BorderRadius.circular(22),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  previewBackground,
-                  Theme.of(context).scaffoldBackgroundColor,
-                ],
-              ),
-              border: Border.all(color: borderColor.withValues(alpha: 0.8)),
+              border: Border.all(color: textAndBorderColor, width: 1.5),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -747,13 +803,17 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
                         children: [
                           Text(
                             'Pocket PC',
-                            style: Theme.of(context).textTheme.titleMedium,
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(color: textAndBorderColor),
                           ),
-                          const Text('Tu panel, a tu manera'),
+                          Text(
+                            'Tu panel, a tu manera',
+                            style: TextStyle(color: textAndBorderColor),
+                          ),
                         ],
                       ),
                     ),
-                    Icon(Icons.auto_awesome, color: borderColor),
+                    Icon(Icons.auto_awesome, color: textAndBorderColor),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -865,10 +925,7 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
               avatar: Icon(
                 Icons.tune,
                 size: 16,
-                color: ThemePresets.visibleAccent(
-                  Theme.of(context).colorScheme.primary,
-                  Theme.of(context).colorScheme.onSurface,
-                ),
+                color: Theme.of(context).colorScheme.secondary,
               ),
               label: Text(
                 '${_category == PaletteCategory.neon

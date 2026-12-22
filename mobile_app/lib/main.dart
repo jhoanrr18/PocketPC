@@ -100,10 +100,12 @@ class _ControlPageState extends State<ControlPage> {
     }
   }
 
-  Set<String> _visiblePages() {
-    final pages = widget.settings.pages.toSet()..add('settings');
-    if (!pages.any((page) => page != 'settings')) pages.add('dashboard');
-    return pages;
+  List<String> _visiblePages() {
+    final pages = widget.settings.pages
+        .where((page) => page != 'settings')
+        .toList();
+    if (pages.isEmpty) pages.add('dashboard');
+    return [...pages, 'settings'];
   }
 
   @override
@@ -152,7 +154,7 @@ class _ControlPageState extends State<ControlPage> {
     }
   }
 
-  Future<void> _persistAppSettings(AppSettings settings) async {
+  Future<bool> _persistAppSettings(AppSettings settings) async {
     final server = _serverUri();
     final token = _tokenController.text.trim();
     if (server == null || token.isEmpty) {
@@ -162,16 +164,18 @@ class _ControlPageState extends State<ControlPage> {
           'Ajustes guardados en este dispositivo; conecta el PC para sincronizarlos.',
         );
       }
-      return;
+      return true;
     }
     try {
       await ApiService(baseUri: server, token: token).updateSettings(settings);
       _syncNoticeShown = false;
+      return true;
     } on ApiException catch (error) {
       _showMessage('No se pudieron sincronizar los ajustes: ${error.message}');
     } on FormatException catch (error) {
       _showMessage('No se pudieron guardar los ajustes: ${error.message}');
     }
+    return false;
   }
 
   Future<AppSettings?> _uploadBackground(PlatformFile file) async {
@@ -248,6 +252,18 @@ class _ControlPageState extends State<ControlPage> {
 
   Future<Uint8List> _loadMediaBytes(String filename) =>
       _requireApi().getMediaBytes(filename);
+
+  Future<SystemNetworkInfo> _loadSystemNetwork() =>
+      _requireApi().getSystemNetwork();
+
+  Future<Uint8List> _loadPairingQr() => _requireApi().getPairingQr();
+
+  Future<int> _measureAgentPing() => _requireApi().measurePing();
+
+  Future<void> _openScriptsDirectory() => _runAction(
+    () => _requireApi().openScriptsDirectory(),
+    successMessage: 'Carpeta pc_agent/scripts abierta.',
+  );
 
   Future<void> _openApp(String id) async {
     await _runAction(
@@ -501,12 +517,18 @@ class _ControlPageState extends State<ControlPage> {
         onConnect: _connect,
         onScanQr: _scanQr,
         onForget: _forgetPc,
+        loadNetwork: _loadSystemNetwork,
+        loadPairingQr: _loadPairingQr,
+        measurePing: _measureAgentPing,
+        openScripts: _openScriptsDirectory,
       ),
     };
-    final visiblePages = _visiblePages();
-    final visibleDestinations = _destinations
-        .where((destination) => visiblePages.contains(destination.id))
-        .toList();
+    final destinationsById = {
+      for (final destination in _destinations) destination.id: destination,
+    };
+    final visibleDestinations = [
+      for (final page in _visiblePages()) destinationsById[page]!,
+    ];
     final selectedIndex = visibleDestinations.indexWhere(
       (destination) => destination.id == _selectedPage,
     );

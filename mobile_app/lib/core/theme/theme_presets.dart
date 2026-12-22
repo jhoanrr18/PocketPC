@@ -104,64 +104,60 @@ abstract final class ThemePresets {
 
   static ThemeData buildTheme(AppSettings settings) {
     final colors = settings.theme.colors.map(_parseColor).toList();
-    final primary = colors.first;
-    final secondary = colors[1];
-    final tertiary = colors.length > 2 ? colors[2] : secondary;
-    final selectedNavigationColor = visibleAccent(
-      primary,
-      const Color(0xFFF1F5F9),
-    );
-    final cardSurface = Color.alphaBlend(
-      secondary.withValues(alpha: 0.26),
-      const Color(0xFF1E293B),
-    );
+    final buttonColor = colors[0];
+    final outlineAndAccentColor = colors[1];
+    final surfaceColor = colors.length > 2 ? colors[2] : outlineAndAccentColor;
+    final hasMultimediaBackground =
+        settings.background.filename != null &&
+        settings.background.type != 'none';
     final background = settings.theme.oledMode
         ? const Color(0xFF000000)
-        : Color.alphaBlend(
-            secondary.withValues(alpha: 0.16),
-            const Color(0xFF0F172A),
-          );
+        : hasMultimediaBackground
+        ? Colors.transparent
+        : surfaceColor;
+    final contentColor = settings.theme.oledMode || hasMultimediaBackground
+        ? const Color(0xFFF1F5F9)
+        : contrastTextColor(surfaceColor);
+    final baseTextTheme = ThemeData.dark().textTheme.apply(
+      bodyColor: contentColor,
+      displayColor: contentColor,
+    );
     final scheme =
         ColorScheme.fromSeed(
-          seedColor: primary,
+          seedColor: buttonColor,
           brightness: Brightness.dark,
         ).copyWith(
-          primary: primary,
-          onPrimary: contrastTextColor(primary),
-          secondary: secondary,
-          onSecondary: contrastTextColor(secondary),
-          tertiary: tertiary,
-          onTertiary: contrastTextColor(tertiary),
-          primaryContainer: primary.withValues(alpha: 0.22),
+          primary: buttonColor,
+          onPrimary: contrastTextColor(buttonColor),
+          secondary: outlineAndAccentColor,
+          onSecondary: contrastTextColor(outlineAndAccentColor),
+          tertiary: outlineAndAccentColor,
+          onTertiary: contrastTextColor(outlineAndAccentColor),
+          primaryContainer: buttonColor.withValues(alpha: 0.22),
           onPrimaryContainer: const Color(0xFFF1F5F9),
-          secondaryContainer: cardSurface,
-          onSecondaryContainer: const Color(0xFFF1F5F9),
-          tertiaryContainer: Color.alphaBlend(
-            secondary.withValues(alpha: 0.10),
-            cardSurface,
-          ),
-          onTertiaryContainer: const Color(0xFFF1F5F9),
+          secondaryContainer: surfaceColor,
+          onSecondaryContainer: contrastTextColor(surfaceColor),
+          tertiaryContainer: surfaceColor,
+          onTertiaryContainer: contrastTextColor(surfaceColor),
           surface: background,
           surfaceContainerLowest: background,
-          surfaceContainerLow: Color.alphaBlend(
-            secondary.withValues(alpha: 0.10),
-            background,
-          ),
-          surfaceContainer: cardSurface,
-          surfaceContainerHigh: Color.alphaBlend(
-            secondary.withValues(alpha: 0.10),
-            cardSurface,
-          ),
-          surfaceContainerHighest: cardSurface,
+          surfaceContainerLow: surfaceColor,
+          surfaceContainer: surfaceColor,
+          surfaceContainerHigh: surfaceColor,
+          surfaceContainerHighest: surfaceColor,
           onSurface: settings.accessibility.highContrast
-              ? Colors.white
-              : const Color(0xFFF1F5F9),
+              ? (ThemeData.estimateBrightnessForColor(contentColor) ==
+                        Brightness.light
+                    ? Colors.black
+                    : Colors.white)
+              : contentColor,
           onSurfaceVariant: settings.accessibility.highContrast
-              ? Colors.white
-              : const Color(0xFFCBD5E1),
-          outline: settings.accessibility.highContrast
-              ? Colors.white
-              : tertiary.withValues(alpha: 0.62),
+              ? (ThemeData.estimateBrightnessForColor(contentColor) ==
+                        Brightness.light
+                    ? Colors.black
+                    : Colors.white)
+              : contentColor.withValues(alpha: 0.78),
+          outline: outlineAndAccentColor.withValues(alpha: 0.72),
         );
 
     return ThemeData(
@@ -169,50 +165,53 @@ abstract final class ThemePresets {
       colorScheme: scheme,
       scaffoldBackgroundColor: background,
       cardTheme: CardThemeData(
-        color: cardSurface,
-        surfaceTintColor: secondary,
+        color: surfaceColor,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: tertiary.withValues(alpha: 0.72), width: 1),
+          side: BorderSide(
+            color: outlineAndAccentColor.withValues(alpha: 0.72),
+            width: 1,
+          ),
         ),
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: cardSurface,
-        selectedColor: primary.withValues(alpha: 0.24),
+        backgroundColor: surfaceColor,
+        selectedColor: outlineAndAccentColor.withValues(alpha: 0.20),
         labelStyle: const TextStyle(color: Color(0xFFF1F5F9)),
         secondaryLabelStyle: const TextStyle(color: Color(0xFFF1F5F9)),
-        side: BorderSide(color: tertiary.withValues(alpha: 0.62)),
+        side: BorderSide(color: outlineAndAccentColor.withValues(alpha: 0.72)),
         shape: const StadiumBorder(),
       ),
       listTileTheme: ListTileThemeData(
         textColor: scheme.onSurface,
-        iconColor: tertiary,
+        iconColor: outlineAndAccentColor,
         subtitleTextStyle: TextStyle(color: scheme.onSurfaceVariant),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: cardSurface,
-        indicatorColor: primary.withValues(alpha: 0.20),
+        backgroundColor: surfaceColor,
+        indicatorColor: outlineAndAccentColor.withValues(alpha: 0.20),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            color: selected ? selectedNavigationColor : scheme.onSurfaceVariant,
+            color: selected ? outlineAndAccentColor : scheme.onSurfaceVariant,
           );
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
-            color: selected ? selectedNavigationColor : scheme.onSurfaceVariant,
+            color: selected ? outlineAndAccentColor : scheme.onSurfaceVariant,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
           );
         }),
       ),
       navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: cardSurface,
-        indicatorColor: primary.withValues(alpha: 0.20),
-        selectedIconTheme: IconThemeData(color: selectedNavigationColor),
+        backgroundColor: surfaceColor,
+        indicatorColor: outlineAndAccentColor.withValues(alpha: 0.20),
+        selectedIconTheme: IconThemeData(color: outlineAndAccentColor),
         unselectedIconTheme: IconThemeData(color: scheme.onSurfaceVariant),
         selectedLabelTextStyle: TextStyle(
-          color: selectedNavigationColor,
+          color: outlineAndAccentColor,
           fontWeight: FontWeight.w700,
         ),
         unselectedLabelTextStyle: TextStyle(color: scheme.onSurfaceVariant),
@@ -220,41 +219,46 @@ abstract final class ThemePresets {
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-            return contrastTextColor(primary);
+            return contrastTextColor(buttonColor);
           }
           return null;
         }),
         trackColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-            return primary.withValues(alpha: 0.78);
+            return buttonColor.withValues(alpha: 0.78);
           }
           return null;
         }),
       ),
       inputDecorationTheme: InputDecorationTheme(
         labelStyle: TextStyle(color: scheme.onSurfaceVariant),
-        floatingLabelStyle: TextStyle(
-          color: visibleAccent(primary, scheme.onSurface),
-        ),
+        floatingLabelStyle: TextStyle(color: outlineAndAccentColor),
         hintStyle: TextStyle(color: scheme.onSurfaceVariant),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 16,
           vertical: 18,
         ),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(
+            color: outlineAndAccentColor.withValues(alpha: 0.72),
+          ),
+        ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: scheme.outline),
+          borderSide: BorderSide(
+            color: outlineAndAccentColor.withValues(alpha: 0.72),
+          ),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: tertiary, width: 1.5),
+          borderSide: BorderSide(color: outlineAndAccentColor, width: 1.5),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: primary,
-          foregroundColor: contrastTextColor(primary),
+          backgroundColor: buttonColor,
+          foregroundColor: contrastTextColor(buttonColor),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
@@ -263,8 +267,10 @@ abstract final class ThemePresets {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: selectedNavigationColor,
-          side: BorderSide(color: tertiary.withValues(alpha: 0.72)),
+          foregroundColor: outlineAndAccentColor,
+          side: BorderSide(
+            color: outlineAndAccentColor.withValues(alpha: 0.72),
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
@@ -275,10 +281,13 @@ abstract final class ThemePresets {
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
       ),
+      iconTheme: IconThemeData(color: outlineAndAccentColor),
       filledButtonTheme: FilledButtonThemeData(
         style: ButtonStyle(
-          backgroundColor: WidgetStatePropertyAll(primary),
-          foregroundColor: WidgetStatePropertyAll(contrastTextColor(primary)),
+          backgroundColor: WidgetStatePropertyAll(buttonColor),
+          foregroundColor: WidgetStatePropertyAll(
+            contrastTextColor(buttonColor),
+          ),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(
               borderRadius: BorderRadius.all(Radius.circular(14)),
@@ -290,17 +299,33 @@ abstract final class ThemePresets {
         ),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(foregroundColor: selectedNavigationColor),
+        style: TextButton.styleFrom(foregroundColor: outlineAndAccentColor),
       ),
-      dividerColor: tertiary.withValues(alpha: 0.72),
+      dividerColor: outlineAndAccentColor.withValues(alpha: 0.72),
       textSelectionTheme: TextSelectionThemeData(
-        cursorColor: tertiary,
-        selectionColor: primary.withValues(alpha: 0.30),
-        selectionHandleColor: tertiary,
+        cursorColor: outlineAndAccentColor,
+        selectionColor: buttonColor.withValues(alpha: 0.30),
+        selectionHandleColor: outlineAndAccentColor,
       ),
-      textTheme: ThemeData.dark().textTheme.apply(
-        bodyColor: scheme.onSurface,
-        displayColor: scheme.onSurface,
+      textTheme: baseTextTheme.copyWith(
+        headlineLarge: baseTextTheme.headlineLarge?.copyWith(
+          color: outlineAndAccentColor,
+        ),
+        headlineMedium: baseTextTheme.headlineMedium?.copyWith(
+          color: outlineAndAccentColor,
+        ),
+        headlineSmall: baseTextTheme.headlineSmall?.copyWith(
+          color: outlineAndAccentColor,
+        ),
+        titleLarge: baseTextTheme.titleLarge?.copyWith(
+          color: outlineAndAccentColor,
+        ),
+        titleMedium: baseTextTheme.titleMedium?.copyWith(
+          color: outlineAndAccentColor,
+        ),
+        titleSmall: baseTextTheme.titleSmall?.copyWith(
+          color: outlineAndAccentColor,
+        ),
       ),
     );
   }

@@ -49,7 +49,8 @@ class _AppBackgroundShellState extends State<AppBackgroundShell> {
         oldWidget.token != widget.token ||
         oldWidget.settings.background.type != widget.settings.background.type ||
         oldWidget.settings.background.filename !=
-            widget.settings.background.filename) {
+            widget.settings.background.filename ||
+        oldWidget.settings.theme.oledMode != widget.settings.theme.oledMode) {
       unawaited(_configureVideo());
     } else if (oldWidget.settings.accessibility.reduceMotion !=
             widget.settings.accessibility.reduceMotion &&
@@ -67,6 +68,7 @@ class _AppBackgroundShellState extends State<AppBackgroundShell> {
     if (previousController != null) await previousController.dispose();
     if (previousObjectUrl != null) revokeMediaObjectUrl(previousObjectUrl);
     if (!mounted ||
+        widget.settings.theme.oledMode ||
         widget.settings.background.type != 'video' ||
         widget.mediaUri == null ||
         widget.token == null) {
@@ -201,11 +203,17 @@ class _AppBackgroundShellState extends State<AppBackgroundShell> {
   Widget build(BuildContext context) {
     final settings = widget.settings;
     final backgroundColor = Theme.of(context).scaffoldBackgroundColor;
-    final background = switch (settings.background.type) {
-      'image' || 'gif' => _backgroundImage(),
-      'video' => _backgroundVideo(),
-      _ => const SizedBox.expand(),
-    };
+    final showMultimedia =
+        !settings.theme.oledMode &&
+        settings.background.filename != null &&
+        settings.background.type != 'none';
+    final background = !showMultimedia
+        ? const SizedBox.expand()
+        : switch (settings.background.type) {
+            'image' || 'gif' => _backgroundImage(),
+            'video' => _backgroundVideo(),
+            _ => const SizedBox.expand(),
+          };
     final mediaQuery = MediaQuery.of(
       context,
     ).copyWith(textScaler: TextScaler.linear(settings.accessibility.textScale));
@@ -216,7 +224,8 @@ class _AppBackgroundShellState extends State<AppBackgroundShell> {
         fit: StackFit.expand,
         children: [
           Positioned.fill(child: background),
-          if (settings.background.blur > 0 &&
+          if (showMultimedia &&
+              settings.background.blur > 0 &&
               settings.background.type != 'none')
             Positioned.fill(
               child: ClipRect(
@@ -229,7 +238,7 @@ class _AppBackgroundShellState extends State<AppBackgroundShell> {
                 ),
               ),
             ),
-          if (settings.background.type != 'none')
+          if (showMultimedia)
             Positioned.fill(
               child: ColoredBox(
                 color: Colors.black.withValues(
