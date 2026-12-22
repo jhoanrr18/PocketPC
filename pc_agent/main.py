@@ -307,7 +307,7 @@ class AppSettings(SettingsModel):
     theme: ThemeSettings = Field(
         default_factory=lambda: ThemeSettings(
             preset="neon",
-            colors=["#00F5D4", "#9B5DE5", "#F15BB5"],
+            colors=["#00F5D4", "#70DAFF", "#081322"],
             oledMode=False,
         )
     )
@@ -402,6 +402,7 @@ def _save_app_settings(settings: dict) -> None:
 
 class SettingsConnectionManager:
     def __init__(self):
+        self._phones: set[int] = set()
         self._clients: dict[
             int,
             tuple[asyncio.AbstractEventLoop, asyncio.Queue],
@@ -412,12 +413,19 @@ class SettingsConnectionManager:
         client_id = id(websocket)
         queue = asyncio.Queue(maxsize=1)
         with self._lock:
+            if websocket.headers.get("x-pocketpc-client") == "mobile":
+                self._phones.add(client_id)
             self._clients[client_id] = (asyncio.get_running_loop(), queue)
         return client_id, queue
 
     def unregister(self, client_id: int) -> None:
         with self._lock:
             self._clients.pop(client_id, None)
+            self._phones.discard(client_id)
+
+    def phone_count(self) -> int:
+        with self._lock:
+            return len(self._phones)
 
     def broadcast(self, settings: dict) -> None:
         with self._lock:
@@ -961,6 +969,8 @@ async def websocket_stats(websocket: WebSocket):
                 data = await asyncio.wait_for(settings_queue.get(), timeout=1)
             except asyncio.TimeoutError:
                 data = await asyncio.to_thread(_collect_stats, None)
+            if websocket.headers.get("x-pocketpc-client") == "desktop":
+                data = {**data, "phones": SETTINGS_CONNECTIONS.phone_count()}
             await websocket.send_json(data)
     except WebSocketDisconnect:
         logger.info("Cliente móvil desconectado")

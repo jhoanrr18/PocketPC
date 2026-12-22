@@ -3,8 +3,8 @@
     "preset": "neon",
     "colors": [
       "#00F5D4",
-      "#9B5DE5",
-      "#F15BB5"
+      "#70DAFF",
+      "#081322"
     ],
     "oledMode": false
   },

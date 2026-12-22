@@ -12,7 +12,7 @@ void main() {
     final theme = ThemePresets.buildTheme(settings);
 
     expect(theme.scaffoldBackgroundColor, const Color(0xFF000000));
-    expect(theme.cardTheme.color, const Color(0xFFF15BB5));
+    expect(theme.cardTheme.color, const Color(0xFF081322));
   });
 
   test('makes pastel tones visible on the canvas and cards', () {
@@ -46,10 +46,7 @@ void main() {
     expect(theme.cardTheme.color, const Color(0xFF9B5DE5));
     expect(theme.cardTheme.shape, isA<RoundedRectangleBorder>());
     final cardShape = theme.cardTheme.shape! as RoundedRectangleBorder;
-    expect(
-      cardShape.side.color,
-      const Color(0xFF00F5D4).withValues(alpha: 0.72),
-    );
+    expect(cardShape.side.color, const Color(0xFF00F5D4));
     expect(
       theme.navigationBarTheme.indicatorColor,
       const Color(0xFF00F5D4).withValues(alpha: 0.20),
@@ -65,17 +62,14 @@ void main() {
     expect(theme.colorScheme.secondary, const Color(0xFF00F5D4));
     expect(
       theme.switchTheme.trackColor!.resolve({WidgetState.selected}),
-      const Color(0xFFFF0055).withValues(alpha: 0.78),
+      const Color(0xFFFF0055),
     );
     final focusedBorder =
         theme.inputDecorationTheme.focusedBorder! as OutlineInputBorder;
     expect(focusedBorder.borderSide.color, const Color(0xFF00F5D4));
     final enabledBorder =
         theme.inputDecorationTheme.enabledBorder! as OutlineInputBorder;
-    expect(
-      enabledBorder.borderSide.color,
-      const Color(0xFF00F5D4).withValues(alpha: 0.72),
-    );
+    expect(enabledBorder.borderSide.color, const Color(0xFF00F5D4));
     expect(
       theme.filledButtonTheme.style!.backgroundColor!.resolve({}),
       const Color(0xFFFF0055),

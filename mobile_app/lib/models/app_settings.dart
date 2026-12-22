@@ -1,6 +1,6 @@
 const _defaultPages = ['dashboard', 'launcher', 'media', 'energy', 'settings'];
 
-const _defaultColors = ['#00F5D4', '#9B5DE5', '#F15BB5'];
+const _defaultColors = ['#00F5D4', '#70DAFF', '#081322'];
 
 Map<String, dynamic> _readObject(Object? value, String field) {
   if (value == null) return const {};

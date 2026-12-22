@@ -60,7 +60,7 @@ void main() {
     await tester.pump();
 
     expect(changedSettings?.theme.preset, 'pastel');
-    expect(changedSettings?.theme.colors, ['#FFB5A7', '#FCD5CE', '#B5EAD7']);
+    expect(changedSettings?.theme.colors, ['#FFB5A7', '#754056', '#FFECE6']);
   });
 
   testWidgets('opens the spectrum and applies a typed HEX color', (
@@ -130,7 +130,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(changedSettings?.theme.preset, 'pastel');
-    expect(changedSettings?.theme.colors[1], '#E8B4FF');
+    expect(changedSettings?.theme.colors, ['#FFB5A7', '#E8B4FF', '#FFECE6']);
     expect(
       tester
           .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Pastel'))
@@ -189,8 +189,8 @@ void main() {
       find.byKey(const ValueKey('theme-mini-preview')),
     );
     final decoration = preview.decoration! as BoxDecoration;
-    expect(decoration.color, const Color(0xFFF15BB5));
-    expect(decoration.border!.top.color, const Color(0xFF9B5DE5));
+    expect(decoration.color, const Color(0xFF081322));
+    expect(decoration.border!.top.color, const Color(0xFF70DAFF));
     expect(
       tester
           .widget<CircleAvatar>(
@@ -204,7 +204,7 @@ void main() {
     );
     expect(
       tester.widget<Text>(find.text('Pocket PC')).style?.color,
-      const Color(0xFF9B5DE5),
+      const Color(0xFF70DAFF),
     );
     final button = tester.widget<FilledButton>(
       find.byKey(const ValueKey('theme-preview-button')),

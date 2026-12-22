@@ -8,7 +8,17 @@ Aplicación para supervisar y controlar un PC desde un dispositivo Android.
 
 El enlace siempre apunta al APK publicado en el Release más reciente.
 
-## Administración desde PC
+## Centro de administración para Windows x64
+
+Inicia `pc_agent` y abre `PocketPCAdmin.exe` con su carpeta completa. Si no detecta el agente, elige su `config.json` en la pantalla de conexión. El administrador recuerda la ruta y usa el token desde Electron para conectar con 127.0.0.1 y el puerto configurado (8000 por defecto). Mantén privados tanto ese archivo como el QR.
+
+Para compilar desde `desktop_app` con Node.js 24, ejecuta `npm ci` y después `npm run package`. El resultado queda en `release/PocketPCAdmin-win32-x64`. Usa `npm start` para desarrollo o `npm run build` para compilar la interfaz.
+
+La barra superior cuenta sesiones Android activas en `/ws/stats`. Actualiza tanto el agente como la aplicación móvil para que el indicador reconozca el teléfono. No hay un registro persistente de dispositivos vinculados. El inicio con Windows se aplica al administrador.
+
+Las paletas nuevas se aplican al seleccionarlas en Estilos y Colores. Se respetan los colores guardados anteriormente. Discord, Steam y OBS se pueden agregar como atajos del lanzador. Los controles internos y webhooks requieren conectores adicionales en el agente.
+
+## Administración desde Flutter
 
 En pantallas de 900 px o más, Ajustes muestra el centro de administración con
 secciones para páginas, estilos, métricas, conexión, accesibilidad y sistema.

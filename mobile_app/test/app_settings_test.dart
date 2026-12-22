@@ -15,7 +15,7 @@ void main() {
     final decoded = AppSettings.fromJson(settings.toJson());
 
     expect(decoded.theme.preset, 'neon');
-    expect(decoded.theme.colors, ['#00F5D4', '#9B5DE5', '#F15BB5']);
+    expect(decoded.theme.colors, ['#00F5D4', '#70DAFF', '#081322']);
     expect(decoded.background.type, 'none');
     expect(decoded.background.filename, isNull);
     expect(decoded.accessibility.textScale, 1);

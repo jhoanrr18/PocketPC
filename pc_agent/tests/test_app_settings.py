@@ -28,6 +28,18 @@ class AppSettingsTests(unittest.TestCase):
         agent.MEDIA_DIRECTORY = self.original_media_directory
         self.temp_dir.cleanup()
 
+    def test_desktop_only_counts_active_mobile_sockets(self):
+        desktop = {**self.headers, "X-PocketPC-Client": "desktop"}
+        mobile = {**self.headers, "X-PocketPC-Client": "mobile"}
+        with self.client.websocket_connect("/ws/stats", headers=desktop) as admin:
+            self.assertEqual(admin.receive_json()["phones"], 0)
+            with self.client.websocket_connect("/ws/stats", headers=mobile) as phone:
+                self.assertNotIn("phones", phone.receive_json())
+                agent.SETTINGS_CONNECTIONS.broadcast({"test": True})
+                event = admin.receive_json()
+                self.assertEqual(event["phones"], 1)
+            self.assertEqual(agent.SETTINGS_CONNECTIONS.phone_count(), 0)
+
     def test_get_settings_creates_persistent_defaults(self):
         response = self.client.get("/settings", headers=self.headers)
 
@@ -36,7 +48,7 @@ class AppSettingsTests(unittest.TestCase):
         self.assertEqual(settings["theme"]["preset"], "neon")
         self.assertEqual(
             settings["theme"]["colors"],
-            ["#00F5D4", "#9B5DE5", "#F15BB5"],
+            ["#00F5D4", "#70DAFF", "#081322"],
         )
         self.assertEqual(settings["background"]["type"], "none")
         self.assertEqual(settings["pages"][0], "dashboard")

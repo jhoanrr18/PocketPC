@@ -21,37 +21,37 @@ abstract final class ThemePresets {
     ThemePalette(
       name: 'Cyber Mint',
       category: PaletteCategory.neon,
-      colors: [Color(0xFF00F5D4), Color(0xFF9B5DE5), Color(0xFFF15BB5)],
+      colors: [Color(0xFF00F5D4), Color(0xFF70DAFF), Color(0xFF081322)],
     ),
     ThemePalette(
       name: 'Synthwave',
       category: PaletteCategory.neon,
-      colors: [Color(0xFFFF2A6D), Color(0xFF21122E), Color(0xFF05D9E8)],
+      colors: [Color(0xFFFF2A6D), Color(0xFF05F5FF), Color(0xFF180924)],
     ),
     ThemePalette(
       name: 'Plasma',
       category: PaletteCategory.neon,
-      colors: [Color(0xFFB6FF00), Color(0xFF1B1231), Color(0xFFFF00C8)],
+      colors: [Color(0xFFB6FF00), Color(0xFFFF58DD), Color(0xFF100B21)],
     ),
     ThemePalette(
       name: 'Aurora',
       category: PaletteCategory.pastel,
-      colors: [Color(0xFFFFB5A7), Color(0xFFFCD5CE), Color(0xFFB5EAD7)],
+      colors: [Color(0xFFFFB5A7), Color(0xFF754056), Color(0xFFFFECE6)],
     ),
     ThemePalette(
       name: 'Lavanda',
       category: PaletteCategory.pastel,
-      colors: [Color(0xFFCDB4DB), Color(0xFFFFC8DD), Color(0xFFA2D2FF)],
+      colors: [Color(0xFFCDB4DB), Color(0xFF51447B), Color(0xFFEDE8FF)],
     ),
     ThemePalette(
       name: 'Pizarra',
       category: PaletteCategory.minimal,
-      colors: [Color(0xFF3B82F6), Color(0xFF172033), Color(0xFF64748B)],
+      colors: [Color(0xFF3B82F6), Color(0xFFCBD5E1), Color(0xFF172033)],
     ),
     ThemePalette(
       name: 'Esmeralda',
       category: PaletteCategory.minimal,
-      colors: [Color(0xFF10B981), Color(0xFF102820), Color(0xFF34D399)],
+      colors: [Color(0xFF10B981), Color(0xFFA7F3D0), Color(0xFF102820)],
     ),
   ];
 
@@ -115,9 +115,7 @@ abstract final class ThemePresets {
         : hasMultimediaBackground
         ? Colors.transparent
         : surfaceColor;
-    final contentColor = settings.theme.oledMode || hasMultimediaBackground
-        ? const Color(0xFFF1F5F9)
-        : contrastTextColor(surfaceColor);
+    final contentColor = contrastTextColor(surfaceColor);
     final baseTextTheme = ThemeData.dark().textTheme.apply(
       bodyColor: contentColor,
       displayColor: contentColor,
@@ -139,25 +137,17 @@ abstract final class ThemePresets {
           onSecondaryContainer: contrastTextColor(surfaceColor),
           tertiaryContainer: surfaceColor,
           onTertiaryContainer: contrastTextColor(surfaceColor),
-          surface: background,
+          surface: surfaceColor,
           surfaceContainerLowest: background,
           surfaceContainerLow: surfaceColor,
           surfaceContainer: surfaceColor,
           surfaceContainerHigh: surfaceColor,
           surfaceContainerHighest: surfaceColor,
-          onSurface: settings.accessibility.highContrast
-              ? (ThemeData.estimateBrightnessForColor(contentColor) ==
-                        Brightness.light
-                    ? Colors.black
-                    : Colors.white)
-              : contentColor,
+          onSurface: contentColor,
           onSurfaceVariant: settings.accessibility.highContrast
-              ? (ThemeData.estimateBrightnessForColor(contentColor) ==
-                        Brightness.light
-                    ? Colors.black
-                    : Colors.white)
+              ? contentColor
               : contentColor.withValues(alpha: 0.78),
-          outline: outlineAndAccentColor.withValues(alpha: 0.72),
+          outline: outlineAndAccentColor,
         );
 
     return ThemeData(
@@ -169,18 +159,15 @@ abstract final class ThemePresets {
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
-          side: BorderSide(
-            color: outlineAndAccentColor.withValues(alpha: 0.72),
-            width: 1,
-          ),
+          side: BorderSide(color: outlineAndAccentColor, width: 1),
         ),
       ),
       chipTheme: ChipThemeData(
         backgroundColor: surfaceColor,
         selectedColor: outlineAndAccentColor.withValues(alpha: 0.20),
-        labelStyle: const TextStyle(color: Color(0xFFF1F5F9)),
-        secondaryLabelStyle: const TextStyle(color: Color(0xFFF1F5F9)),
-        side: BorderSide(color: outlineAndAccentColor.withValues(alpha: 0.72)),
+        labelStyle: TextStyle(color: scheme.onSurface),
+        secondaryLabelStyle: TextStyle(color: scheme.onSurface),
+        side: BorderSide(color: outlineAndAccentColor),
         shape: const StadiumBorder(),
       ),
       listTileTheme: ListTileThemeData(
@@ -225,7 +212,7 @@ abstract final class ThemePresets {
         }),
         trackColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-            return buttonColor.withValues(alpha: 0.78);
+            return buttonColor;
           }
           return null;
         }),
@@ -240,15 +227,11 @@ abstract final class ThemePresets {
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: outlineAndAccentColor.withValues(alpha: 0.72),
-          ),
+          borderSide: BorderSide(color: outlineAndAccentColor),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: outlineAndAccentColor.withValues(alpha: 0.72),
-          ),
+          borderSide: BorderSide(color: outlineAndAccentColor),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
@@ -268,16 +251,15 @@ abstract final class ThemePresets {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: outlineAndAccentColor,
-          side: BorderSide(
-            color: outlineAndAccentColor.withValues(alpha: 0.72),
-          ),
+          side: BorderSide(color: outlineAndAccentColor),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
           ),
         ),
       ),
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
+        foregroundColor: outlineAndAccentColor,
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
       ),
@@ -301,7 +283,7 @@ abstract final class ThemePresets {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(foregroundColor: outlineAndAccentColor),
       ),
-      dividerColor: outlineAndAccentColor.withValues(alpha: 0.72),
+      dividerColor: outlineAndAccentColor,
       textSelectionTheme: TextSelectionThemeData(
         cursorColor: outlineAndAccentColor,
         selectionColor: buttonColor.withValues(alpha: 0.30),

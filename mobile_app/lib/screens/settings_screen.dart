@@ -729,7 +729,7 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
   Future<void> _openColorPicker(int index) async {
     final currentColors = List<String>.of(_settings.theme.colors);
     final initialColor = _parseColor(
-      currentColors[index < currentColors.length ? index : 0],
+      currentColors[index < currentColors.length ? index : 1],
     );
     final color = await showDialog<Color>(
       context: context,
@@ -740,9 +740,9 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
       ),
     );
     if (color == null) return;
-    final colors = List<String>.of(currentColors);
+    final colors = List<String>.of(_settings.theme.colors);
     while (colors.length <= index) {
-      colors.add(currentColors.first);
+      colors.add(colors[1]);
     }
     colors[index] = _colorHex(color);
     _updateTheme(_settings.theme.copyWith(colors: colors));
@@ -841,7 +841,7 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
                                   decoration: BoxDecoration(
                                     color: index < colors.length
                                         ? colors[index]
-                                        : colors.first,
+                                        : surfaceColor,
                                     shape: BoxShape.circle,
                                     border: Border.all(
                                       color: Theme.of(context)
@@ -856,7 +856,7 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
                                     color: ThemePresets.contrastTextColor(
                                       index < colors.length
                                           ? colors[index]
-                                          : colors.first,
+                                          : surfaceColor,
                                     ),
                                   ),
                                 ),
@@ -865,7 +865,8 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
                                   _colorShortLabel(index),
                                   textAlign: TextAlign.center,
                                   maxLines: 2,
-                                  style: Theme.of(context).textTheme.labelSmall,
+                                  style: Theme.of(context).textTheme.labelSmall
+                                      ?.copyWith(color: textAndBorderColor),
                                 ),
                               ],
                             ),
@@ -953,25 +954,6 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
             ),
           ],
           const SizedBox(height: 8),
-          if (_category == PaletteCategory.custom) ...[
-            SwitchListTile(
-              key: const ValueKey('theme-three-colors'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Usar 3 colores'),
-              value: _settings.theme.colors.length == 3,
-              onChanged: (enabled) {
-                final colors = List<String>.of(_settings.theme.colors);
-                if (enabled && colors.length == 2) {
-                  colors.add('#F15BB5');
-                } else if (!enabled && colors.length == 3) {
-                  colors.removeLast();
-                }
-                _updateTheme(
-                  _settings.theme.copyWith(preset: 'custom', colors: colors),
-                );
-              },
-            ),
-          ],
         ],
       ),
     );
