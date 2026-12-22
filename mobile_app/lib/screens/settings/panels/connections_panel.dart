@@ -15,11 +15,13 @@ class ConnectionsPanel extends StatefulWidget {
     required this.onScanQr,
     required this.loadNetwork,
     required this.loadPairingQr,
+    this.errorMessage,
     super.key,
   });
 
   final String status;
   final bool connecting;
+  final String? errorMessage;
   final TextEditingController addressController;
   final TextEditingController tokenController;
   final Future<void> Function() onConnect;
@@ -175,9 +177,33 @@ class _ConnectionsPanelState extends State<ConnectionsPanel> {
           ),
         ),
         const SizedBox(height: 16),
+        if (widget.errorMessage != null && !widget.connecting)
+          Card(
+            margin: const EdgeInsets.only(bottom: 16),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.error_outline,
+                    color: theme.colorScheme.error,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      widget.errorMessage!,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         TextField(
           key: const ValueKey('desktop-agent-address'),
           controller: widget.addressController,
+          enabled: !widget.connecting,
           keyboardType: TextInputType.url,
           decoration: const InputDecoration(
             labelText: 'Dirección del PC',
@@ -189,6 +215,7 @@ class _ConnectionsPanelState extends State<ConnectionsPanel> {
         TextField(
           key: const ValueKey('desktop-agent-token'),
           controller: widget.tokenController,
+          enabled: !widget.connecting,
           obscureText: true,
           decoration: const InputDecoration(labelText: 'Token de seguridad'),
           onSubmitted: (_) => widget.onConnect(),
@@ -200,7 +227,7 @@ class _ConnectionsPanelState extends State<ConnectionsPanel> {
           children: [
             OutlinedButton.icon(
               key: const ValueKey('desktop-scan-qr'),
-              onPressed: widget.onScanQr,
+              onPressed: widget.connecting ? null : widget.onScanQr,
               icon: const Icon(Icons.qr_code_scanner),
               label: const Text('Escanear QR'),
             ),
@@ -213,11 +240,22 @@ class _ConnectionsPanelState extends State<ConnectionsPanel> {
             FilledButton.icon(
               key: const ValueKey('desktop-connect'),
               onPressed: widget.connecting ? null : widget.onConnect,
-              icon: Icon(widget.connecting ? Icons.sync : Icons.link),
+              icon: widget.connecting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.link),
               label: Text(widget.connecting ? 'Conectando...' : 'Conectar'),
             ),
           ],
         ),
+        if (widget.connecting)
+          const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: Text('Conectando al PC...'),
+          ),
       ],
     );
   }

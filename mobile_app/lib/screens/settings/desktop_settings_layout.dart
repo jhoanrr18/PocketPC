@@ -31,6 +31,7 @@ class DesktopSettingsLayout extends StatefulWidget {
     required this.measurePing,
     required this.openScripts,
     required this.onForget,
+    this.connectionError,
     super.key,
   });
 
@@ -40,6 +41,7 @@ class DesktopSettingsLayout extends StatefulWidget {
   final VoidCallback onEditBackground;
   final String status;
   final bool connecting;
+  final String? connectionError;
   final TextEditingController addressController;
   final TextEditingController tokenController;
   final Future<void> Function() onConnect;
@@ -114,6 +116,7 @@ class _DesktopSettingsLayoutState extends State<DesktopSettingsLayout> {
         return ConnectionsPanel(
           status: widget.status,
           connecting: widget.connecting,
+          errorMessage: widget.connectionError,
           addressController: widget.addressController,
           tokenController: widget.tokenController,
           onConnect: widget.onConnect,

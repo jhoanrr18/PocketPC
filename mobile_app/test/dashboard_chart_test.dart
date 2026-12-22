@@ -14,7 +14,7 @@ Map<String, dynamic> _stats(double cpu, double ram) => {
 };
 
 void main() {
-  testWidgets('renders CPU and RAM chart after receiving live samples', (
+  testWidgets('renders the live chart after receiving samples', (
     tester,
   ) async {
     final controller = StreamController<Map<String, dynamic>>();
@@ -31,8 +31,12 @@ void main() {
     controller.add(_stats(28, 42));
     await tester.pump();
 
+    expect(find.text('Gráfica en vivo'), findsOneWidget);
+    expect(find.byType(LineChart), findsNothing);
+
+    await tester.tap(find.byTooltip('Líneas en tiempo real'));
+    await tester.pumpAndSettle();
     expect(find.byType(LineChart), findsOneWidget);
-    expect(find.text('CPU y RAM · últimos 60 segundos'), findsOneWidget);
 
     await controller.close();
   });
@@ -95,7 +99,7 @@ void main() {
     controller.add({..._stats(12, 35), 'ping_error': 'Error de red'});
     await tester.pump();
 
-    expect(find.text('Error de red'), findsOneWidget);
+    expect(find.text('Sin conexión'), findsOneWidget);
     await controller.close();
   });
 }

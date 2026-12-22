@@ -1,13 +1,17 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/services/api_service.dart';
 import '../models/app_item.dart';
+import '../models/program_info.dart';
+import '../widgets/glass_card.dart';
 import 'add_app_sheet.dart';
 
 class LauncherScreen extends StatefulWidget {
   const LauncherScreen({
     required this.loadApps,
-    required this.discoverApps,
+    required this.loadPrograms,
+    required this.browse,
     required this.openApp,
     required this.addApp,
     required this.deleteApp,
@@ -16,7 +20,8 @@ class LauncherScreen extends StatefulWidget {
   });
 
   final Future<List<AppItem>> Function() loadApps;
-  final Future<List<AppItem>> Function() discoverApps;
+  final Future<List<ProgramInfo>> Function() loadPrograms;
+  final Future<BrowseResult> Function(String path) browse;
   final Future<void> Function(String id) openApp;
   final Future<void> Function(String name, String path, String type) addApp;
   final Future<void> Function(String id) deleteApp;
@@ -27,8 +32,12 @@ class LauncherScreen extends StatefulWidget {
 }
 
 class _LauncherScreenState extends State<LauncherScreen> {
+  final _searchController = TextEditingController();
   List<AppItem> _apps = [];
+  String _query = '';
+  String _filter = 'all';
   String? _error;
+  String? _openingId;
   bool _loading = false;
 
   @override
@@ -41,6 +50,12 @@ class _LauncherScreenState extends State<LauncherScreen> {
   void didUpdateWidget(covariant LauncherScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.connectionStatus != widget.connectionStatus) _refresh();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _refresh() async {
@@ -60,6 +75,19 @@ class _LauncherScreenState extends State<LauncherScreen> {
     }
   }
 
+  Future<void> _open(AppItem app) async {
+    setState(() => _openingId = app.id);
+    try {
+      await widget.openApp(app.id);
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _openingId = null);
+    }
+  }
+
   Future<void> _showAddApps() async {
     final result = await showModalBottomSheet<AddAppSheetResult>(
       context: context,
@@ -71,8 +99,10 @@ class _LauncherScreenState extends State<LauncherScreen> {
         minChildSize: 0.5,
         maxChildSize: 0.95,
         builder: (context, scrollController) => AddAppSheet(
-          discoverApps: widget.discoverApps,
-          addApp: (app) => widget.addApp(app.name, app.path, app.type),
+          loadPrograms: widget.loadPrograms,
+          browse: widget.browse,
+          addApp: (program) =>
+              widget.addApp(program.name, program.path, program.type),
           scrollController: scrollController,
         ),
       ),
@@ -103,7 +133,7 @@ class _LauncherScreenState extends State<LauncherScreen> {
                 items: const [
                   DropdownMenuItem(
                     value: 'app',
-                    child: Text('Aplicación (.exe)'),
+                    child: Text('Aplicación o archivo'),
                   ),
                   DropdownMenuItem(
                     value: 'script',
@@ -125,7 +155,7 @@ class _LauncherScreenState extends State<LauncherScreen> {
                 decoration: InputDecoration(
                   labelText: selectedType == 'script'
                       ? 'Ruta dentro de pc_agent/scripts'
-                      : 'Ruta al ejecutable .exe',
+                      : 'Ruta al archivo en el PC',
                   hintText: selectedType == 'script'
                       ? r'C:\...\scripts\backup.py'
                       : r'C:\Program Files\App\app.exe',
@@ -152,15 +182,9 @@ class _LauncherScreenState extends State<LauncherScreen> {
     nameController.dispose();
     pathController.dispose();
     if (shouldSave != true) return;
-    final lowerPath = path.toLowerCase();
-    final validPath = type == 'app'
-        ? lowerPath.endsWith('.exe')
-        : ['.py', '.bat', '.ps1'].any(lowerPath.endsWith);
-    if (name.isEmpty || !validPath) {
+    if (name.isEmpty || path.isEmpty) {
       setState(
-        () => _error = type == 'app'
-            ? 'Indica un nombre y una ruta .exe válida.'
-            : 'Indica un nombre y una ruta .py, .bat o .ps1 válida.',
+        () => _error = 'Indica un nombre y una ruta válida.',
       );
       return;
     }
@@ -203,17 +227,39 @@ class _LauncherScreenState extends State<LauncherScreen> {
     }
   }
 
+  List<AppItem> get _filteredApps {
+    return _apps.where((app) {
+      final matchesFilter = _filter == 'all' || app.type == _filter;
+      final matchesQuery =
+          _query.isEmpty || app.name.toLowerCase().contains(_query);
+      return matchesFilter && matchesQuery;
+    }).toList();
+  }
+
+  int get _appCount => _apps.where((app) => app.type != 'script').length;
+  int get _scriptCount => _apps.where((app) => app.type == 'script').length;
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final apps = _filteredApps;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
       children: [
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Text(
-                'Lanzador',
-                style: Theme.of(context).textTheme.titleLarge,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Lanzador', style: theme.textTheme.titleLarge),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Abre programas y scripts del PC al instante.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
               ),
             ),
             IconButton(
@@ -221,96 +267,257 @@ class _LauncherScreenState extends State<LauncherScreen> {
               tooltip: 'Actualizar',
               icon: const Icon(Icons.refresh),
             ),
-            IconButton(
-              onPressed: _showAddApps,
-              tooltip: 'Descubrir y agregar',
-              icon: const Icon(Icons.add),
+          ],
+        ),
+        const SizedBox(height: 12),
+        GlassCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            children: [
+              TextField(
+                controller: _searchController,
+                onChanged: (value) =>
+                    setState(() => _query = value.toLowerCase()),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  prefixIcon: Icon(Icons.search),
+                  hintText: 'Buscar en el catálogo',
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _showAddApps,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Agregar app o script'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        SegmentedButton<String>(
+          showSelectedIcon: false,
+          segments: [
+            ButtonSegment(
+              value: 'all',
+              icon: const Icon(Icons.apps),
+              label: Text('Todos · ${_apps.length}'),
+            ),
+            ButtonSegment(
+              value: 'app',
+              icon: const Icon(Icons.window),
+              label: Text('Apps · $_appCount'),
+            ),
+            ButtonSegment(
+              value: 'script',
+              icon: const Icon(Icons.code),
+              label: Text('Scripts · $_scriptCount'),
             ),
           ],
+          selected: {_filter},
+          onSelectionChanged: (selection) =>
+              setState(() => _filter = selection.first),
         ),
         if (_error != null)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(_error!, style: TextStyle(color: Colors.red.shade300)),
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(
+              _error!,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
           ),
+        const SizedBox(height: 16),
         if (_loading && _apps.isEmpty)
-          const Center(child: CircularProgressIndicator())
-        else if (_apps.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Text('No hay aplicaciones. Conéctate al PC o agrega una.'),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 40),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (apps.isEmpty)
+          GlassCard(
+            child: Column(
+              children: [
+                Icon(
+                  Icons.desktop_windows,
+                  size: 34,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  _apps.isEmpty
+                      ? 'No hay programas todavía. Usa «Agregar app o script» o conéctate.'
+                      : 'Ningún resultado para el filtro actual.',
+                  textAlign: TextAlign.center,
+                ),
+                if (_apps.isEmpty) ...[
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: _showAddApps,
+                    icon: const Icon(Icons.add),
+                    label: const Text('Agregar app o script'),
+                  ),
+                ],
+              ],
             ),
           )
         else
-          LayoutBuilder(
-            builder: (context, constraints) {
-              return GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: _apps.length,
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 180,
-                  crossAxisSpacing: 12,
-                  mainAxisSpacing: 12,
-                  mainAxisExtent: 150,
-                ),
-                itemBuilder: (context, index) {
-                  final app = _apps[index];
-                  return Card(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () async {
-                        try {
-                          await widget.openApp(app.id);
-                        } on ApiException catch (error) {
-                          if (mounted) setState(() => _error = error.message);
-                        } on FormatException catch (error) {
-                          if (mounted) setState(() => _error = error.message);
-                        }
-                      },
-                      onLongPress: () => _removeApp(app),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              app.type == 'script'
-                                  ? Icons.code
-                                  : Icons.apps_outlined,
-                              size: 36,
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              app.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              app.type == 'script' ? 'SCRIPT' : 'APP',
-                              style: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .primary,
-                                  ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: apps.length,
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 180,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 12,
+              mainAxisExtent: 162,
+            ),
+            itemBuilder: (context, index) {
+              final app = apps[index];
+              return _AppCard(
+                app: app,
+                opening: _openingId == app.id,
+                onOpen: () => _open(app),
+                onDelete: () => _removeApp(app),
               );
             },
           ),
       ],
+    );
+  }
+}
+
+class _AppCard extends StatefulWidget {
+  const _AppCard({
+    required this.app,
+    required this.opening,
+    required this.onOpen,
+    required this.onDelete,
+  });
+
+  final AppItem app;
+  final bool opening;
+  final VoidCallback onOpen;
+  final VoidCallback onDelete;
+
+  @override
+  State<_AppCard> createState() => _AppCardState();
+}
+
+class _AppCardState extends State<_AppCard> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed != value) setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isScript = widget.app.type == 'script';
+    final accent = isScript
+        ? const Color(0xFFA78BFA)
+        : theme.colorScheme.primary;
+    final gradient = isScript
+        ? const [Color(0xFFA78BFA), Color(0xFFF0ABFC)]
+        : [theme.colorScheme.primary, theme.colorScheme.tertiary];
+    final trimmed = widget.app.name.trim();
+    final initial = trimmed.isEmpty
+        ? '?'
+        : String.fromCharCode(trimmed.runes.first).toUpperCase();
+
+    return Listener(
+      onPointerDown: (_) => _setPressed(true),
+      onPointerUp: (_) => _setPressed(false),
+      onPointerCancel: (_) => _setPressed(false),
+      child: AnimatedScale(
+        scale: _pressed ? 0.94 : 1,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+        child: GlassCard(
+          accent: accent,
+          padding: const EdgeInsets.all(14),
+          onTap: () {
+            HapticFeedback.lightImpact();
+            widget.onOpen();
+          },
+          onLongPress: () {
+            HapticFeedback.mediumImpact();
+            widget.onDelete();
+          },
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: gradient,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: accent.withValues(alpha: 0.45),
+                      blurRadius: 18,
+                      spreadRadius: -3,
+                    ),
+                  ],
+                ),
+                child: widget.opening
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : isScript
+                    ? const Icon(Icons.code, size: 26, color: Colors.white)
+                    : Text(
+                        initial,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                widget.app.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.titleSmall,
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: accent.withValues(alpha: 0.45)),
+                ),
+                child: Text(
+                  isScript ? 'SCRIPT' : 'APP',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: accent,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

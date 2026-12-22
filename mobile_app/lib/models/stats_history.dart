@@ -1,8 +1,9 @@
 class StatsPoint {
-  const StatsPoint({required this.cpu, required this.ram});
+  const StatsPoint({required this.cpu, required this.ram, this.disk = 0});
 
   final double cpu;
   final double ram;
+  final double disk;
 }
 
 class StatsHistory {
@@ -22,8 +23,8 @@ class StatsHistory {
     );
   }
 
-  void add({required double cpu, required double ram}) {
-    _buffer[_nextIndex] = StatsPoint(cpu: cpu, ram: ram);
+  void add({required double cpu, required double ram, double disk = 0}) {
+    _buffer[_nextIndex] = StatsPoint(cpu: cpu, ram: ram, disk: disk);
     _nextIndex = (_nextIndex + 1) % maxPoints;
     if (_count < maxPoints) _count++;
   }

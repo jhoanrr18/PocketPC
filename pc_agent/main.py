@@ -1,6 +1,10 @@
 import asyncio
+import base64
+import collections
 import ctypes
 from contextlib import asynccontextmanager
+import datetime
+import hashlib
 import ipaddress
 import io
 import json
@@ -11,9 +15,14 @@ import re
 import secrets
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 from pathlib import Path
 from typing import Literal
@@ -44,6 +53,46 @@ from pydantic import (
     model_validator,
 )
 
+# --- Música en vivo: dependencias opcionales ---------------------------------
+# Todas son opcionales. Si alguna falta, el agente sigue funcionando y devuelve
+# datos vacíos (arreglo de ceros / metadatos no disponibles) en vez de fallar.
+try:
+    import numpy as _numpy
+except Exception:  # noqa: BLE001 - numpy puede no estar instalado
+    _numpy = None
+
+try:
+    import pyaudiowpatch as _pyaudio
+except Exception:  # noqa: BLE001 - pyaudiowpatch puede no estar instalado
+    _pyaudio = None
+
+try:
+    import soundcard as _soundcard
+except Exception:  # noqa: BLE001 - soundcard puede no estar instalado
+    _soundcard = None
+
+_media_control = None
+for _media_control_name in (
+    "winsdk.windows.media.control",
+    "winrt.windows.media.control",
+):
+    try:
+        _media_control = __import__(_media_control_name, fromlist=["*"])
+        break
+    except Exception:  # noqa: BLE001 - winsdk/winrt pueden no estar instalados
+        _media_control = None
+
+_media_streams = None
+for _media_streams_name in (
+    "winsdk.windows.storage.streams",
+    "winrt.windows.storage.streams",
+):
+    try:
+        _media_streams = __import__(_media_streams_name, fromlist=["*"])
+        break
+    except Exception:  # noqa: BLE001
+        _media_streams = None
+
 
 @asynccontextmanager
 async def agent_lifespan(application: FastAPI):
@@ -57,6 +106,42 @@ async def agent_lifespan(application: FastAPI):
 
 app = FastAPI(title="Pocket PC - Control del computador", lifespan=agent_lifespan)
 logger = logging.getLogger(__name__)
+
+
+class _AgentLogBuffer(logging.Handler):
+    """Guarda los últimos eventos del agente para verlos en la consola del escritorio."""
+
+    def __init__(self, capacity: int = 200):
+        super().__init__(level=logging.INFO)
+        self._records: collections.deque = collections.deque(maxlen=capacity)
+        self._lock = threading.Lock()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            message = record.getMessage()
+        except Exception:  # noqa: BLE001 - registrar un evento nunca debe romper el agente
+            return
+        entry = {
+            "time": datetime.datetime.fromtimestamp(record.created).strftime(
+                "%H:%M:%S"
+            ),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": message,
+        }
+        with self._lock:
+            self._records.append(entry)
+
+    def snapshot(self) -> list[dict]:
+        with self._lock:
+            return list(self._records)
+
+
+LOG_BUFFER = _AgentLogBuffer()
+logging.getLogger().addHandler(LOG_BUFFER)
+if logging.getLogger().level > logging.INFO:
+    logging.getLogger().setLevel(logging.INFO)
+
 WEB_ORIGIN_REGEX = (
     r"^http://(?:localhost|127\.0\.0\.1|"
     r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
@@ -85,7 +170,19 @@ APPS_PATH = DATA_DIRECTORY / "apps.json"
 SCRIPTS_DIRECTORY = DATA_DIRECTORY / "scripts"
 SETTINGS_PATH = DATA_DIRECTORY / "settings.json"
 MEDIA_DIRECTORY = DATA_DIRECTORY / "media"
-SCRIPT_EXTENSIONS = {".bat", ".ps1", ".py"}
+SCRIPT_EXTENSIONS = {".bat", ".cmd", ".ps1", ".py"}
+PROGRAM_EXTENSIONS = {
+    ".exe",
+    ".lnk",
+    ".url",
+    ".bat",
+    ".cmd",
+    ".ps1",
+    ".py",
+    ".com",
+    ".msc",
+}
+BROWSE_MAX_ENTRIES = 800
 APPS_LOCK = threading.RLock()
 SETTINGS_LOCK = threading.RLock()
 MEDIA_FILENAME_PATTERN = re.compile(
@@ -250,6 +347,7 @@ class AppCreateRequest(BaseModel):
 
 class PowerRequest(BaseModel):
     action: str
+    seconds: int | None = Field(default=None, ge=1, le=86400)
 
 
 class SettingsModel(BaseModel):
@@ -301,6 +399,13 @@ class AccessibilitySettings(SettingsModel):
     high_contrast: bool = Field(alias="highContrast")
     reduce_motion: bool = Field(alias="reduceMotion")
     haptics: bool
+    keep_screen_on: bool = Field(default=False, alias="keepScreenOn")
+    orientation: Literal["auto", "portrait", "landscape"] = "auto"
+    touch_density: Literal["compact", "normal", "large"] = Field(
+        default="normal", alias="touchDensity"
+    )
+    confirm_power: bool = Field(default=True, alias="confirmPower")
+    click_sound: bool = Field(default=False, alias="clickSound")
 
 
 class WidgetSettings(SettingsModel):
@@ -309,6 +414,26 @@ class WidgetSettings(SettingsModel):
     show_threads: bool = Field(alias="showThreads")
     show_disk: bool = Field(alias="showDisk")
     show_ping: bool = Field(alias="showPing")
+
+
+class IntegrationSettings(SettingsModel):
+    """Credenciales y puertos opcionales para las integraciones locales."""
+
+    discord_client_id: str = Field(default="", alias="discordClientId", max_length=64)
+    obs_port: int = Field(default=4455, alias="obsPort", ge=1, le=65535)
+    obs_password: str = Field(default="", alias="obsPassword", max_length=128)
+    steam_id: str = Field(default="", alias="steamId", max_length=64)
+    steam_api_key: str = Field(default="", alias="steamApiKey", max_length=128)
+
+
+class MediaSettings(SettingsModel):
+    """Ajustes del módulo de música en vivo y de los efectos reactivos."""
+
+    show_now_playing: bool = Field(default=True, alias="showNowPlaying")
+    reactive_margins: bool = Field(default=False, alias="reactiveMargins")
+    margin_style: Literal["waves", "bars", "pulse"] = Field(
+        default="waves", alias="marginStyle"
+    )
 
 
 class AppSettings(SettingsModel):
@@ -333,6 +458,11 @@ class AppSettings(SettingsModel):
             highContrast=False,
             reduceMotion=False,
             haptics=True,
+            keepScreenOn=False,
+            orientation="auto",
+            touchDensity="normal",
+            confirmPower=True,
+            clickSound=False,
         )
     )
     pages: list[Literal["dashboard", "launcher", "media", "energy", "settings"]] = (
@@ -347,6 +477,8 @@ class AppSettings(SettingsModel):
             showPing=True,
         )
     )
+    integrations: IntegrationSettings = Field(default_factory=IntegrationSettings)
+    media: MediaSettings = Field(default_factory=MediaSettings)
 
     @field_validator("pages")
     @classmethod
@@ -490,10 +622,7 @@ def _read_apps():
         item_type = app_item.setdefault("type", "app")
         if not isinstance(item_type, str) or item_type not in {"app", "script"}:
             raise RuntimeError(f"{APPS_PATH} contains an invalid app entry")
-        if item_type == "app":
-            if Path(app_item["path"]).suffix.lower() != ".exe":
-                raise RuntimeError(f"{APPS_PATH} contains an invalid app entry")
-        else:
+        if item_type == "script":
             try:
                 _resolve_script(app_item["path"], must_exist=False)
             except HTTPException as error:
@@ -511,17 +640,15 @@ def _write_apps(apps):
         temporary_path.replace(APPS_PATH)
 
 
-def _resolve_executable(path):
+def _resolve_launchable(path):
     candidate = Path(path).expanduser()
-    if candidate.suffix.lower() != ".exe":
-        raise HTTPException(status_code=400, detail="Solo se permiten archivos .exe")
     if candidate.is_absolute():
         if not candidate.is_file():
-            raise HTTPException(status_code=400, detail="No se encontró el ejecutable")
+            raise HTTPException(status_code=400, detail="No se encontró el archivo")
         return str(candidate.resolve())
     resolved = shutil.which(path)
     if resolved is None:
-        raise HTTPException(status_code=400, detail="No se encontró el ejecutable en PATH")
+        raise HTTPException(status_code=400, detail="No se encontró el archivo en PATH")
     return resolved
 
 
@@ -547,7 +674,7 @@ def _resolve_script(path, *, must_exist=True):
     ):
         raise HTTPException(
             status_code=400,
-            detail="Solo se permiten scripts .py, .bat o .ps1 aprobados.",
+            detail="Solo se permiten scripts .py, .bat, .cmd o .ps1 aprobados.",
         )
     return str(candidate)
 
@@ -674,7 +801,195 @@ if ($null -eq $items) {
     return discovered
 
 
+_SHELL_PROGRAMS_SCRIPT = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+$roots = @(
+  @{ source = 'menu_inicio'; path = [Environment]::GetFolderPath('CommonPrograms') },
+  @{ source = 'menu_inicio'; path = [Environment]::GetFolderPath('Programs') },
+  @{ source = 'escritorio';  path = [Environment]::GetFolderPath('CommonDesktopDirectory') },
+  @{ source = 'escritorio';  path = [Environment]::GetFolderPath('Desktop') }
+)
+$items = foreach ($root in $roots) {
+  if (Test-Path -LiteralPath $root.path) {
+    Get-ChildItem -LiteralPath $root.path -File -Recurse -ErrorAction SilentlyContinue |
+      Where-Object { $_.Extension -match '^\.(lnk|url|exe|bat|cmd|ps1|py|com|msc)$' } |
+      ForEach-Object {
+        [PSCustomObject]@{
+          name = $_.BaseName
+          path = $_.FullName
+          source = $root.source
+          ext = $_.Extension.ToLower()
+        }
+      }
+  }
+}
+if ($null -eq $items) { Write-Output '[]' } else { ConvertTo-Json -InputObject @($items) -Compress }
+"""
+
+
+def _discover_shell_programs():
+    """Accesos directos y ejecutables del Menú Inicio y el Escritorio (Windows)."""
+    if os.name != "nt":
+        return []
+
+    try:
+        result = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                _SHELL_PROGRAMS_SCRIPT,
+            ],
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        logger.exception("No se pudieron listar los programas instalados")
+        return []
+
+    try:
+        items = json.loads(result.stdout or "[]")
+    except json.JSONDecodeError:
+        return []
+    if isinstance(items, dict):
+        items = [items]
+    if not isinstance(items, list):
+        return []
+
+    programs = []
+    seen_paths = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        raw_path = item.get("path")
+        source = item.get("source")
+        extension = item.get("ext")
+        if not all(isinstance(value, str) for value in (name, raw_path, source, extension)):
+            continue
+        extension = extension.lower()
+        if extension not in PROGRAM_EXTENSIONS:
+            continue
+        candidate = Path(raw_path)
+        if not candidate.is_file():
+            continue
+        key = str(candidate).casefold()
+        if key in seen_paths:
+            continue
+        seen_paths.add(key)
+        programs.append(
+            {
+                "name": name,
+                "path": str(candidate),
+                "source": source,
+                "ext": extension,
+            }
+        )
+    return programs
+
+
+def _program_type(suffix):
+    return "script" if suffix.lower() in SCRIPT_EXTENSIONS else "app"
+
+
+def _is_inside_scripts(path):
+    try:
+        Path(path).resolve().relative_to(SCRIPTS_DIRECTORY.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _entry_type(path, is_dir, suffix):
+    if is_dir:
+        return "dir"
+    if suffix and suffix in SCRIPT_EXTENSIONS and _is_inside_scripts(path):
+        return "script"
+    return "app"
+
+
+def _env_dir(variable, *parts):
+    value = os.environ.get(variable)
+    if not value:
+        return None
+    return Path(value).joinpath(*parts)
+
+
+def _browse_roots():
+    home = Path.home()
+    candidates = [
+        ("Escritorio", home / "Desktop"),
+        ("Escritorio público", _env_dir("PUBLIC", "Desktop")),
+        ("Menú Inicio", _env_dir("APPDATA", "Microsoft", "Windows", "Start Menu", "Programs")),
+        ("pc_agent/scripts", SCRIPTS_DIRECTORY),
+        ("Descargas", home / "Downloads"),
+        ("Documentos", home / "Documents"),
+        ("Inicio", home),
+    ]
+    roots = []
+    seen_paths = set()
+    for name, path in candidates:
+        if path is None:
+            continue
+        try:
+            if not path.is_dir():
+                continue
+        except OSError:
+            continue
+        key = str(path).casefold()
+        if key in seen_paths:
+            continue
+        seen_paths.add(key)
+        roots.append(
+            {
+                "name": name,
+                "path": str(path),
+                "is_dir": True,
+                "ext": "",
+                "type": "dir",
+            }
+        )
+    return roots
+
+
+def _launch_app_path(path):
+    if os.name == "nt":
+        startfile = getattr(os, "startfile", None)
+        if startfile is None:
+            raise OSError("El shell de Windows no está disponible.")
+        startfile(path)
+    else:
+        subprocess.Popen([path])
+
+
 # 1. ESTADÍSTICAS DEL COMPUTADOR
+def _power_status():
+    """Tiempo encendido y estado de batería para la pantalla de Energía."""
+    status = {
+        "uptime_seconds": 0,
+        "has_battery": False,
+        "battery_percent": None,
+        "plugged": None,
+    }
+    try:
+        status["uptime_seconds"] = max(0, int(time.time() - psutil.boot_time()))
+    except (OSError, psutil.Error):
+        pass
+    try:
+        battery = psutil.sensors_battery()
+    except (RuntimeError, NotImplementedError, psutil.Error):
+        battery = None
+    if battery is not None:
+        status["has_battery"] = True
+        status["battery_percent"] = int(battery.percent)
+        status["plugged"] = bool(battery.power_plugged)
+    return status
+
+
 def _collect_stats(cpu_interval):
     ram = psutil.virtual_memory()
     disco = psutil.disk_usage(os.path.abspath(os.sep))
@@ -695,12 +1010,64 @@ def _collect_stats(cpu_interval):
             "usado_gb": round(disco.used / (1024 ** 3), 2),
             "total_gb": round(disco.total / (1024 ** 3), 2),
         },
+        "power": _power_status(),
     }
 
 
 @app.get("/stats", dependencies=[Depends(require_token)])
 def get_stats():
     return _collect_stats(cpu_interval=0.2)
+
+
+PROCESS_SAMPLE_INTERVAL = 0.1
+
+
+def _top_processes(limit=8):
+    """Procesos con mayor consumo de CPU y RAM en este instante."""
+    cpu_count = psutil.cpu_count() or 1
+    for process in psutil.process_iter(["name"]):
+        try:
+            process.cpu_percent(None)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    time.sleep(PROCESS_SAMPLE_INTERVAL)
+    rows = []
+    for process in psutil.process_iter(["name", "memory_info"]):
+        try:
+            info = process.info
+            memory = info.get("memory_info")
+            if memory is None:
+                continue
+            rows.append(
+                {
+                    "pid": process.pid,
+                    "name": info.get("name") or f"PID {process.pid}",
+                    "cpu": round(process.cpu_percent(None) / cpu_count, 1),
+                    "ram_mb": round(memory.rss / (1024 ** 2), 1),
+                }
+            )
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    by_cpu = sorted(rows, key=lambda row: row["cpu"], reverse=True)[:limit]
+    by_ram = sorted(rows, key=lambda row: row["ram_mb"], reverse=True)[:limit]
+    merged = {row["pid"]: row for row in by_cpu + by_ram}
+    return sorted(
+        merged.values(),
+        key=lambda row: (row["cpu"], row["ram_mb"]),
+        reverse=True,
+    )
+
+
+@app.get("/processes", dependencies=[Depends(require_token)])
+def get_processes():
+    try:
+        return _top_processes()
+    except psutil.Error as error:
+        logger.exception("No se pudieron leer los procesos")
+        raise HTTPException(
+            status_code=503,
+            detail="No se pudieron leer los procesos del sistema.",
+        ) from error
 
 
 @app.get("/system/network", dependencies=[Depends(require_token)])
@@ -762,6 +1129,16 @@ def open_scripts_directory():
     return {"message": "Carpeta de scripts abierta."}
 
 
+@app.get("/system/scripts", dependencies=[Depends(require_token)])
+def list_scripts():
+    SCRIPTS_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    items = []
+    for script in sorted(SCRIPTS_DIRECTORY.iterdir(), key=lambda p: p.name.casefold()):
+        if script.is_file() and script.suffix.lower() in SCRIPT_EXTENSIONS:
+            items.append({"name": script.name, "path": str(script)})
+    return {"items": items}
+
+
 def _media_path(filename: str) -> Path:
     if MEDIA_FILENAME_PATTERN.fullmatch(filename) is None:
         raise HTTPException(status_code=400, detail="Nombre de archivo multimedia no válido")
@@ -771,6 +1148,29 @@ def _media_path(filename: str) -> Path:
 @app.get("/settings", dependencies=[Depends(require_token)])
 def get_app_settings():
     return _load_app_settings()
+
+
+@app.get("/settings/backgrounds", dependencies=[Depends(require_token)])
+def list_backgrounds():
+    """Fondos multimedia disponibles en el PC y el que está activo."""
+    MEDIA_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    try:
+        files = sorted(
+            path.name
+            for path in MEDIA_DIRECTORY.iterdir()
+            if path.is_file()
+            and path.suffix.lower() in IMAGE_EXTENSIONS | VIDEO_EXTENSIONS
+            and MEDIA_FILENAME_PATTERN.fullmatch(path.name) is not None
+        )
+    except OSError as error:
+        logger.exception("No se pudieron listar los fondos multimedia")
+        raise HTTPException(
+            status_code=500,
+            detail="No se pudieron listar los fondos multimedia.",
+        ) from error
+    with SETTINGS_LOCK:
+        current = _load_app_settings()["background"]["filename"]
+    return {"files": files, "current": current}
 
 
 @app.put("/settings", dependencies=[Depends(require_token)])
@@ -971,18 +1371,63 @@ async def websocket_stats(websocket: WebSocket):
 
     await websocket.accept(subprotocol="pocketpc" if "pocketpc" in subprotocols else None)
     client_id, settings_queue = SETTINGS_CONNECTIONS.register(websocket)
+    is_desktop = websocket.headers.get("x-pocketpc-client") == "desktop"
+    loop = asyncio.get_running_loop()
+    last_metadata = last_stats = last_audio = 0.0
+    metadata: dict = {"available": False}
+    bands = [0.0] * MEDIA_BAND_COUNT
+    listening = False
     try:
         while True:
+            now = loop.time()
+            if now - last_metadata >= MEDIA_METADATA_INTERVAL:
+                metadata = await _read_media_metadata()
+                last_metadata = now
+            playing = metadata.get("status") == "playing"
+
+            # La captura FFT solo corre mientras suena música y hay clientes.
+            if playing and not listening:
+                LIVE_AUDIO.add_listener()
+                listening = True
+            elif not playing and listening:
+                LIVE_AUDIO.remove_listener()
+                listening = False
+            bands = LIVE_AUDIO.bands() if playing else [0.0] * MEDIA_BAND_COUNT
+
             try:
-                data = await asyncio.wait_for(settings_queue.get(), timeout=1)
-            except asyncio.TimeoutError:
-                data = await asyncio.to_thread(_collect_stats, None)
-            if websocket.headers.get("x-pocketpc-client") == "desktop":
-                data = {**data, "phones": SETTINGS_CONNECTIONS.phone_count()}
-            await websocket.send_json(data)
+                settings_event = settings_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                settings_event = None
+
+            if settings_event is not None:
+                payload = {**settings_event, **_collect_stats(0)}
+                if is_desktop:
+                    payload["phones"] = SETTINGS_CONNECTIONS.phone_count()
+                payload["media"] = metadata
+                await websocket.send_json(payload)
+                last_stats = now
+            elif now - last_stats >= 1.0:
+                payload = await asyncio.to_thread(_collect_stats, None)
+                if is_desktop:
+                    payload["phones"] = SETTINGS_CONNECTIONS.phone_count()
+                payload["media"] = metadata
+                await websocket.send_json(payload)
+                last_stats = now
+
+            # Marco de audio en vivo: solo con música sonando, para no
+            # sobrecargar las métricas de hardware con 18 FPS.
+            if playing and now - last_audio >= MEDIA_FRAME_INTERVAL:
+                await websocket.send_json(
+                    {"type": "audio", "media": metadata, "audio_bands": bands}
+                )
+                last_audio = now
+
+            await asyncio.sleep(MEDIA_FRAME_INTERVAL if playing else 0.2)
     except WebSocketDisconnect:
         logger.info("Cliente móvil desconectado")
     finally:
+        if listening:
+            LIVE_AUDIO.remove_listener()
         SETTINGS_CONNECTIONS.unregister(client_id)
 
 
@@ -1003,7 +1448,7 @@ def open_app(request: OpenRequest):
         if app_item.get("type", "app") == "script":
             _run_script(app_item["path"])
         else:
-            subprocess.Popen([app_item["path"]])
+            _launch_app_path(app_item["path"])
         return {"mensaje": f"Abriendo {app_item['name']}"}
     except OSError as error:
         raise HTTPException(status_code=500, detail=str(error)) from error
@@ -1045,6 +1490,95 @@ def discover_apps():
     )
 
 
+@app.get("/programs", dependencies=[Depends(require_token)])
+def list_programs():
+    """Programas instalados (Menú Inicio / Escritorio) y scripts del agente."""
+    registered = {item.get("path", "").casefold() for item in _read_apps()}
+    programs = []
+    seen_paths = set()
+
+    for item in _discover_shell_programs():
+        key = item["path"].casefold()
+        if key in seen_paths or key in registered:
+            continue
+        seen_paths.add(key)
+        programs.append(
+            {
+                "name": item["name"],
+                "path": item["path"],
+                "source": item["source"],
+                "ext": item["ext"],
+                "type": _program_type(item["ext"]),
+            }
+        )
+
+    SCRIPTS_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    for script in sorted(SCRIPTS_DIRECTORY.iterdir(), key=lambda path: path.name.casefold()):
+        if not script.is_file():
+            continue
+        suffix = script.suffix.lower()
+        if suffix not in SCRIPT_EXTENSIONS:
+            continue
+        key = str(script).casefold()
+        if key in seen_paths or key in registered:
+            continue
+        seen_paths.add(key)
+        programs.append(
+            {
+                "name": script.stem,
+                "path": str(script),
+                "source": "scripts",
+                "ext": suffix,
+                "type": "script",
+            }
+        )
+
+    return sorted(
+        programs,
+        key=lambda item: (item["source"], item["name"].casefold()),
+    )
+
+
+@app.get("/browse", dependencies=[Depends(require_token)])
+def browse_directory(path: str = ""):
+    """Explora el sistema de archivos sin importar la extensión."""
+    target = path.strip()
+    if not target:
+        return {"path": "", "parent": None, "entries": _browse_roots()}
+
+    directory = Path(target).expanduser()
+    if not directory.is_dir():
+        raise HTTPException(status_code=400, detail="No se encontró la carpeta")
+
+    try:
+        children = sorted(
+            directory.iterdir(),
+            key=lambda child: (not child.is_dir(), child.name.casefold()),
+        )
+    except OSError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    entries = []
+    for child in children[:BROWSE_MAX_ENTRIES]:
+        try:
+            is_dir = child.is_dir()
+        except OSError:
+            continue
+        suffix = child.suffix.lower()
+        entries.append(
+            {
+                "name": child.name,
+                "path": str(child),
+                "is_dir": is_dir,
+                "ext": suffix,
+                "type": _entry_type(str(child), is_dir, suffix),
+            }
+        )
+
+    parent = str(directory.parent) if directory.parent != directory else None
+    return {"path": str(directory), "parent": parent, "entries": entries}
+
+
 @app.post("/apps", status_code=201, dependencies=[Depends(require_token)])
 def add_app(request: AppCreateRequest):
     name = request.name.strip()
@@ -1062,7 +1596,7 @@ def add_app(request: AppCreateRequest):
             "path": (
                 _resolve_script(request.path.strip())
                 if request.type == "script"
-                else _resolve_executable(request.path.strip())
+                else _resolve_launchable(request.path.strip())
             ),
             "type": request.type,
         }
@@ -1088,10 +1622,343 @@ def delete_app(app_id: str):
         return {"mensaje": "Aplicación eliminada"}
 
 
-# 3. CONTROL MULTIMEDIA (WINDOWS)
+# 3. CONTROL MULTIMEDIA (WINDOWS) Y MÚSICA EN VIVO
+MEDIA_BAND_COUNT = 20
+MEDIA_FFT_SIZE = 2048
+MEDIA_SMOOTHING = 0.6
+MEDIA_MIN_FREQ = 40.0
+MEDIA_MAX_FREQ = 16000.0
+# ~18 FPS con música sonando; 1 FPS en reposo (solo para actualizar el estado).
+MEDIA_FRAME_INTERVAL = 1 / 18
+MEDIA_METADATA_INTERVAL = 0.5
+_SMTC_MANAGER = None
+
+
+def _timespan_ms(value) -> int:
+    if value is None:
+        return 0
+    if isinstance(value, datetime.timedelta):
+        return max(0, int(value.total_seconds() * 1000))
+    try:
+        return max(0, int(value / 10000))  # ticks de 100 ns
+    except (TypeError, ValueError):
+        return 0
+
+
+def _media_source_label(app_id: str) -> str:
+    lowered = (app_id or "").lower()
+    if "spotify" in lowered:
+        return "Spotify"
+    if "msedge" in lowered or "edge" in lowered:
+        return "Edge"
+    if "chrome" in lowered:
+        return "Chrome"
+    if "firefox" in lowered:
+        return "Firefox"
+    if "youtube" in lowered:
+        return "YouTube Music"
+    if "vlc" in lowered:
+        return "VLC"
+    if "medi player" in lowered or "zune" in lowered or "groove" in lowered:
+        return "Reproductor"
+    if not app_id:
+        return "Reproductor"
+    return app_id.rsplit("\\", 1)[-1].rsplit(".", 1)[0] or "Reproductor"
+
+
+async def _smtc_session():
+    """Devuelve la sesión SMTC activa o None si Windows/smart library no está."""
+    global _SMTC_MANAGER
+    if _media_control is None:
+        return None
+    try:
+        if _SMTC_MANAGER is None:
+            _SMTC_MANAGER = await (
+                _media_control
+                .GlobalSystemMediaTransportControlsSessionManager.request_async()
+            )
+        return _SMTC_MANAGER.get_current_session()
+    except Exception:  # noqa: BLE001 - SMTC no disponible nunca debe romper el agente
+        _SMTC_MANAGER = None
+        return None
+
+
+async def _smtc_control(action: str) -> bool:
+    session = await _smtc_session()
+    if session is None:
+        return False
+    try:
+        if action == "toggle":
+            return bool(await session.try_toggle_play_pause_async())
+        if action == "next":
+            return bool(await session.try_skip_next_async())
+        if action == "previous":
+            return bool(await session.try_skip_previous_async())
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
+async def _media_thumbnail(props) -> str | None:
+    """Carátula en Base64 (opcional y ligera); None si no se puede leer."""
+    if _media_streams is None:
+        return None
+    try:
+        reference = props.thumbnail
+        if reference is None:
+            return None
+        stream = await reference.open_read_async()
+        size = int(stream.size)
+        if size <= 0 or size > 400_000:
+            return None
+        reader = _media_streams.DataReader(stream)
+        if not await reader.load_async(size):
+            return None
+        raw = bytes(reader.read_buffer(size))
+        return base64.b64encode(raw).decode("ascii")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def _read_media_metadata() -> dict:
+    """Metadatos universales de la sesión multimedia activa (Spotify/YT/browser)."""
+    session = await _smtc_session()
+    if session is None:
+        return {"available": False}
+    try:
+        props = await session.try_get_media_properties_async()
+    except Exception:  # noqa: BLE001
+        return {"available": False}
+    if props is None:
+        return {"available": False}
+
+    try:
+        status_value = int(session.get_playback_info().playback_status)
+    except Exception:  # noqa: BLE001
+        status_value = 0
+    status = {4: "playing", 5: "paused", 3: "stopped"}.get(status_value, "unknown")
+
+    position_ms = duration_ms = 0
+    try:
+        timeline = session.get_timeline_properties()
+        position_ms = _timespan_ms(timeline.position)
+        duration_ms = _timespan_ms(timeline.end_time)
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        app_id = session.source_app_user_model_id or ""
+    except Exception:  # noqa: BLE001
+        app_id = ""
+
+    return {
+        "available": True,
+        "title": getattr(props, "title", "") or "",
+        "artist": getattr(props, "artist", "") or "",
+        "album": getattr(props, "album_title", "") or "",
+        "source": _media_source_label(app_id),
+        "sourceId": app_id,
+        "status": status,
+        "positionMs": position_ms,
+        "durationMs": duration_ms,
+        "thumbnail": await _media_thumbnail(props),
+    }
+
+
+class LiveAudioAnalyzer:
+    """Captura loopback del audio del sistema y calcula bandas normalizadas.
+
+    Corre en un hilo aparte y solo mientras haya clientes escuchando música. Si
+    falta numpy o las librerías de captura, devuelve un arreglo de ceros.
+    """
+
+    def __init__(self):
+        self._bands = [0.0] * MEDIA_BAND_COUNT
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._listeners = 0
+        self._listeners_lock = threading.Lock()
+        self._edges = (
+            _numpy.logspace(
+                _numpy.log10(MEDIA_MIN_FREQ),
+                _numpy.log10(MEDIA_MAX_FREQ),
+                MEDIA_BAND_COUNT + 1,
+            )
+            if _numpy is not None
+            else None
+        )
+
+    @property
+    def available(self) -> bool:
+        return _numpy is not None and (_pyaudio is not None or _soundcard is not None)
+
+    def add_listener(self) -> None:
+        with self._listeners_lock:
+            self._listeners += 1
+            if self._listeners == 1:
+                self._start()
+
+    def remove_listener(self) -> None:
+        with self._listeners_lock:
+            self._listeners = max(0, self._listeners - 1)
+            if self._listeners == 0:
+                self._stop_capture()
+
+    def bands(self) -> list[float]:
+        with self._lock:
+            return list(self._bands)
+
+    def _start(self) -> None:
+        if not self.available or (self._thread and self._thread.is_alive()):
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._run, name="pocket-pc-audio", daemon=True
+        )
+        self._thread.start()
+
+    def _stop_capture(self) -> None:
+        self._stop.set()
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            thread.join(timeout=2)
+        with self._lock:
+            self._bands = [0.0] * MEDIA_BAND_COUNT
+
+    def _run(self) -> None:
+        try:
+            if _pyaudio is not None:
+                self._run_pyaudio()
+            elif _soundcard is not None:
+                self._run_soundcard()
+        except Exception as error:  # noqa: BLE001 - nunca debe tumbar el agente
+            logger.info("Captura de audio detenida: %s", error)
+
+    def _wasapi_loopback(self, audio):
+        wasapi = audio.get_host_api_info_by_type(_pyaudio.paWASAPI)
+        device = audio.get_device_info_by_index(wasapi["defaultOutputDevice"])
+        if not device.get("isLoopbackDevice"):
+            for loopback in audio.get_loopback_device_info_generator():
+                if device["name"] in loopback["name"]:
+                    device = loopback
+                    break
+        rate = int(device["defaultSampleRate"])
+        channels = max(1, int(device.get("maxInputChannels", 2)))
+        return rate, channels, device["index"]
+
+    def _run_pyaudio(self) -> None:
+        audio = _pyaudio.PyAudio()
+        stream = None
+        try:
+            rate, channels, index = self._wasapi_loopback(audio)
+            stream = audio.open(
+                format=_pyaudio.paInt16,
+                channels=channels,
+                rate=rate,
+                input=True,
+                input_device_index=index,
+                frames_per_buffer=MEDIA_FFT_SIZE,
+            )
+        except Exception as error:  # noqa: BLE001
+            logger.info("Captura de audio no disponible (WASAPI): %s", error)
+            audio.terminate()
+            return
+        try:
+            while not self._stop.is_set():
+                try:
+                    raw = stream.read(MEDIA_FFT_SIZE, exception_on_overflow=False)
+                except Exception:  # noqa: BLE001
+                    break
+                samples = _numpy.frombuffer(raw, dtype=_numpy.int16).astype(
+                    _numpy.float32
+                )
+                if channels > 1:
+                    samples = samples.reshape(-1, channels).mean(axis=1)
+                self._publish(samples, rate)
+        finally:
+            try:
+                stream.stop_stream()
+                stream.close()
+            except Exception:  # noqa: BLE001
+                pass
+            audio.terminate()
+
+    def _run_soundcard(self) -> None:
+        try:
+            speaker = _soundcard.default_speaker()
+            microphone = _soundcard.get_microphone(
+                id=str(speaker.id), include_loopback=True
+            )
+        except Exception as error:  # noqa: BLE001
+            logger.info("Captura de audio no disponible (soundcard): %s", error)
+            return
+        try:
+            with microphone.recorder(
+                samplerate=48000, channels=2, blocksize=MEDIA_FFT_SIZE
+            ) as recorder:
+                while not self._stop.is_set():
+                    data = recorder.record(numframes=MEDIA_FFT_SIZE)
+                    samples = _numpy.asarray(data, dtype=_numpy.float32) * 32768.0
+                    if samples.ndim > 1:
+                        samples = samples.mean(axis=1)
+                    self._publish(samples, 48000)
+        except Exception as error:  # noqa: BLE001
+            logger.info("Captura de audio interrumpida (soundcard): %s", error)
+
+    def _publish(self, mono, rate: int) -> None:
+        if _numpy is None or self._edges is None or mono.size < 16 or rate <= 0:
+            return
+        try:
+            windowed = mono * _numpy.hanning(mono.size)
+            spectrum = _numpy.abs(_numpy.fft.rfft(windowed)) / (mono.size / 2.0)
+            freqs = _numpy.fft.rfftfreq(mono.size, 1.0 / rate)
+            levels = []
+            for index in range(MEDIA_BAND_COUNT):
+                mask = (freqs >= self._edges[index]) & (
+                    freqs < self._edges[index + 1]
+                )
+                levels.append(float(_numpy.mean(spectrum[mask])) if mask.any() else 0.0)
+            normalized = _numpy.asarray(levels) / 32768.0
+            decibels = 20.0 * _numpy.log10(normalized + 1e-7)
+            target = _numpy.clip((decibels + 70.0) / 60.0, 0.0, 1.0)
+            with self._lock:
+                self._bands = [
+                    round(
+                        MEDIA_SMOOTHING * self._bands[i]
+                        + (1 - MEDIA_SMOOTHING) * float(target[i]),
+                        4,
+                    )
+                    for i in range(MEDIA_BAND_COUNT)
+                ]
+        except Exception:  # noqa: BLE001
+            return
+
+
+LIVE_AUDIO = LiveAudioAnalyzer()
+
+
+@app.get("/media/now", dependencies=[Depends(require_token)])
+async def media_now():
+    """Estado puntual del reproductor activo (respaldo de sondeo)."""
+    return {
+        "media": await _read_media_metadata(),
+        "audio_bands": LIVE_AUDIO.bands(),
+    }
+
+
 @app.post("/action/media", dependencies=[Depends(require_token)])
-def media_control(request: MediaRequest):
-    # Códigos de teclas multimedia de Windows
+async def media_control(request: MediaRequest):
+    smtc_actions = {
+        "play_pause": "toggle",
+        "next_track": "next",
+        "prev_track": "previous",
+    }
+    if request.action in smtc_actions:
+        if await _smtc_control(smtc_actions[request.action]):
+            return {"mensaje": f"Acción ejecutada: {request.action}"}
+
+    # Códigos de teclas multimedia de Windows (respaldo para volumen, etc.)
     VK_MEDIA_PLAY_PAUSE = 0xB3
     VK_VOLUME_UP = 0xAF
     VK_VOLUME_DOWN = 0xAE
@@ -1125,11 +1992,26 @@ def media_control(request: MediaRequest):
 
 @app.post("/action/power", dependencies=[Depends(require_token)])
 def power_control(request: PowerRequest):
+    def schedule(flag: str, delay: int) -> None:
+        subprocess.Popen(["shutdown", flag, "/t", str(delay)])
+
+    def screen_off() -> None:
+        hwnd_broadcast = 0xFFFF
+        wm_syscommand = 0x0112
+        sc_monitorpower = 0xF170
+        ctypes.windll.user32.SendMessageW(
+            hwnd_broadcast, wm_syscommand, sc_monitorpower, 2
+        )
+
+    delay = request.seconds if request.seconds is not None else 30
     actions = {
         "lock": lambda: ctypes.windll.user32.LockWorkStation(),
         "sleep": lambda: ctypes.windll.powrprof.SetSuspendState(0, 0, 0),
-        "shutdown": lambda: subprocess.Popen(["shutdown", "/s", "/t", "30"]),
-        "restart": lambda: subprocess.Popen(["shutdown", "/r", "/t", "30"]),
+        "hibernate": lambda: subprocess.Popen(["shutdown", "/h"]),
+        "logout": lambda: subprocess.Popen(["shutdown", "/l"]),
+        "screen_off": screen_off,
+        "shutdown": lambda: schedule("/s", delay),
+        "restart": lambda: schedule("/r", delay),
         "cancel": lambda: subprocess.Popen(["shutdown", "/a"]),
     }
     action = actions.get(request.action)
@@ -1140,6 +2022,561 @@ def power_control(request: PowerRequest):
     except (OSError, AttributeError) as error:
         raise HTTPException(status_code=500, detail=str(error))
     return {"mensaje": f"Acción de energía ejecutada: {request.action}"}
+
+
+# 4. CONSOLA E INTEGRACIONES LOCALES
+class ObsActionRequest(BaseModel):
+    action: Literal[
+        "start_stream",
+        "stop_stream",
+        "toggle_stream",
+        "start_record",
+        "stop_record",
+        "toggle_record",
+        "toggle_mute",
+        "set_scene",
+    ]
+    value: str | None = None
+
+
+class SteamLaunchRequest(BaseModel):
+    appid: str = Field(min_length=1, max_length=20)
+
+
+class OpenLinkRequest(BaseModel):
+    target: Literal["discord", "steam"]
+
+
+def _running_process_names() -> set[str]:
+    names: set[str] = set()
+    for process in psutil.process_iter(["name"]):
+        name = process.info.get("name")
+        if name:
+            names.add(name.casefold())
+    return names
+
+
+def _open_target(target: str, label: str = "destino") -> dict:
+    if os.name != "nt":
+        raise HTTPException(
+            status_code=501,
+            detail="Abrir aplicaciones solo está disponible en Windows.",
+        )
+    startfile = getattr(os, "startfile", None)
+    if startfile is None:
+        raise HTTPException(
+            status_code=501,
+            detail="El Explorador de Windows no está disponible.",
+        )
+    try:
+        startfile(target)
+    except OSError as error:
+        logger.exception("No se pudo abrir %s", label)
+        raise HTTPException(
+            status_code=500,
+            detail=f"No se pudo abrir {label}.",
+        ) from error
+    return {"message": f"Abriendo {label}…"}
+
+
+@app.get("/system/logs", dependencies=[Depends(require_token)])
+def get_system_logs():
+    return {"items": LOG_BUFFER.snapshot()[-100:]}
+
+
+@app.post("/system/restart", dependencies=[Depends(require_token)])
+def restart_agent():
+    def relaunch():
+        time.sleep(0.6)
+        if getattr(sys, "frozen", False):
+            command = [sys.executable, *sys.argv[1:]]
+        else:
+            command = [sys.executable, *sys.argv]
+        subprocess.Popen(command, close_fds=True)
+        os._exit(0)
+
+    threading.Thread(target=relaunch, name="pocket-pc-restart", daemon=True).start()
+    return {"message": "Reiniciando el agente…"}
+
+
+@app.post("/system/reset-settings", dependencies=[Depends(require_token)])
+def reset_app_settings():
+    settings_data = _settings_dict(
+        AppSettings(pages=["dashboard", "launcher", "media", "energy", "settings"])
+    )
+    _save_app_settings(settings_data)
+    SETTINGS_CONNECTIONS.broadcast(settings_data)
+    return settings_data
+
+
+# --- Discord (RPC por IPC local) ---
+_DISCORD_IPC_INDEXES = range(4)
+
+
+def _discord_rpc_send(handle, opcode: int, payload: dict) -> None:
+    body = json.dumps(payload).encode("utf-8")
+    handle.write(struct.pack("<ii", opcode, len(body)) + body)
+
+
+def _discord_rpc_receive(handle) -> tuple[int, dict]:
+    header = handle.read(8)
+    if len(header) < 8:
+        raise ValueError("Respuesta incompleta de Discord")
+    opcode, length = struct.unpack("<ii", header)
+    body = handle.read(length)
+    if len(body) < length:
+        raise ValueError("Respuesta incompleta de Discord")
+    return opcode, json.loads(body.decode("utf-8"))
+
+
+def _discord_rpc_user(client_id: str):
+    """Lee el usuario conectado a Discord mediante el IPC local (Windows)."""
+    if os.name != "nt" or not client_id.isdigit():
+        return None
+    for index in _DISCORD_IPC_INDEXES:
+        try:
+            handle = open(rf"\\.\pipe\discord-ipc-{index}", "r+b", buffering=0)
+        except OSError:
+            continue
+        try:
+            _discord_rpc_send(handle, 0, {"v": 1, "client_id": client_id})
+            deadline = time.time() + 2
+            while time.time() < deadline:
+                opcode, payload = _discord_rpc_receive(handle)
+                if opcode == 1 and payload.get("evt") == "READY":
+                    return payload.get("data", {}).get("user") or {}
+                if opcode in (3, 4):
+                    return None
+        except (OSError, ValueError, KeyError):
+            continue
+        finally:
+            try:
+                handle.close()
+            except OSError:
+                pass
+    return None
+
+
+@app.get("/integrations/discord", dependencies=[Depends(require_token)])
+def get_discord_status():
+    running = "discord.exe" in _running_process_names()
+    client_id = _load_app_settings()["integrations"]["discordClientId"].strip()
+    user = None
+    if running and client_id:
+        try:
+            user = _discord_rpc_user(client_id)
+        except (OSError, ValueError):
+            user = None
+    result = {
+        "running": running,
+        "client_configured": bool(client_id),
+        "user": None,
+    }
+    if user:
+        avatar = user.get("avatar")
+        user_id = user.get("id")
+        result["user"] = {
+            "id": user_id,
+            "name": user.get("global_name") or user.get("username"),
+            "handle": user.get("username"),
+            "avatar_url": (
+                f"https://cdn.discordapp.com/avatars/{user_id}/{avatar}.png?size=128"
+                if avatar and user_id
+                else None
+            ),
+        }
+    return result
+
+
+# --- Steam (juegos instalados y ofertas) ---
+_STEAM_APP_MANIFEST = re.compile(r"appmanifest_(\d+)\.acf$", re.IGNORECASE)
+
+
+def _steam_install_path():
+    if os.name != "nt":
+        return None
+    try:
+        import winreg
+    except ImportError:
+        return None
+    locations = (
+        (winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"),
+    )
+    for root, key_path, value_name in locations:
+        try:
+            with winreg.OpenKey(root, key_path) as key:
+                value, _ = winreg.QueryValueEx(key, value_name)
+        except OSError:
+            continue
+        if value and Path(value).is_dir():
+            return Path(value)
+    return None
+
+
+def _steam_library_paths() -> list[Path]:
+    install = _steam_install_path()
+    if install is None:
+        return []
+    libraries = [install]
+    vdf = install / "steamapps" / "libraryfolders.vdf"
+    try:
+        text = vdf.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return libraries
+    for match in re.finditer(r'"path"\s*"([^"]+)"', text):
+        candidate = Path(match.group(1).replace("\\\\", "\\"))
+        if candidate.is_dir() and candidate not in libraries:
+            libraries.append(candidate)
+    return libraries
+
+
+def _steam_installed_games() -> list[dict]:
+    games: list[dict] = []
+    seen: set[str] = set()
+    for library in _steam_library_paths():
+        steamapps = library / "steamapps"
+        if not steamapps.is_dir():
+            continue
+        for manifest in steamapps.glob("appmanifest_*.acf"):
+            match = _STEAM_APP_MANIFEST.search(manifest.name)
+            if match is None:
+                continue
+            app_id = match.group(1)
+            if app_id in seen:
+                continue
+            try:
+                text = manifest.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            name_match = re.search(r'"name"\s*"([^"]+)"', text)
+            if name_match is None:
+                continue
+            seen.add(app_id)
+            games.append({"appid": app_id, "name": name_match.group(1)})
+    return sorted(games, key=lambda game: game["name"].casefold())
+
+
+@app.get("/integrations/steam", dependencies=[Depends(require_token)])
+def get_steam_status():
+    install = _steam_install_path()
+    try:
+        games = _steam_installed_games()
+    except OSError:
+        logger.exception("No se pudieron leer los juegos instalados de Steam")
+        games = []
+    return {
+        "running": "steam.exe" in _running_process_names(),
+        "install_path": str(install) if install is not None else None,
+        "games": games,
+        "games_count": len(games),
+    }
+
+
+def _steam_store_json(path: str, params: dict) -> dict:
+    url = "https://store.steampowered.com" + path
+    if params:
+        url = url + "?" + urllib.parse.urlencode(params)
+    request_object = urllib.request.Request(url, headers={"User-Agent": "PocketPC/1.0"})
+    with urllib.request.urlopen(request_object, timeout=6) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _steam_api_json(path: str, params: dict) -> dict:
+    url = "https://api.steampowered.com" + path + "?" + urllib.parse.urlencode(params)
+    request_object = urllib.request.Request(url, headers={"User-Agent": "PocketPC/1.0"})
+    with urllib.request.urlopen(request_object, timeout=6) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+@app.get("/integrations/steam/deals", dependencies=[Depends(require_token)])
+def get_steam_deals():
+    try:
+        payload = _steam_store_json(
+            "/api/featuredcategories",
+            {"cc": "us", "l": "spanish"},
+        )
+        items = payload.get("specials", {}).get("items", []) or []
+        deals = [
+            {
+                "id": item.get("id"),
+                "name": item.get("name"),
+                "discount": item.get("discount_percent"),
+                "final": item.get("final_price"),
+                "original": item.get("original_price"),
+                "currency": item.get("currency"),
+            }
+            for item in items[:8]
+            if isinstance(item, dict) and item.get("name")
+        ]
+    except (OSError, ValueError, urllib.error.URLError) as error:
+        logger.exception("No se pudieron obtener las ofertas de Steam")
+        raise HTTPException(
+            status_code=503,
+            detail="No se pudieron obtener las ofertas de Steam. Revisa tu conexión a Internet.",
+        ) from error
+    return {"items": deals}
+
+
+@app.get("/integrations/steam/friends", dependencies=[Depends(require_token)])
+def get_steam_friends():
+    integrations = _load_app_settings()["integrations"]
+    api_key = integrations["steamApiKey"].strip()
+    steam_id = integrations["steamId"].strip()
+    if not api_key or not steam_id:
+        return {"configured": False, "friends": []}
+    try:
+        friends_payload = _steam_api_json(
+            "/ISteamUser/GetFriendList/v1/",
+            {"key": api_key, "steamid": steam_id, "relationship": "friend"},
+        )
+        identifiers = [
+            friend.get("steamid")
+            for friend in friends_payload.get("friendslist", {}).get("friends", [])
+            if isinstance(friend, dict)
+        ]
+        identifiers = [identifier for identifier in identifiers if identifier][:40]
+        summaries: dict[str, dict] = {}
+        if identifiers:
+            summaries_payload = _steam_api_json(
+                "/ISteamUser/GetPlayerSummaries/v2/",
+                {"key": api_key, "steamids": ",".join(identifiers)},
+            )
+            for player in summaries_payload.get("response", {}).get("players", []):
+                if isinstance(player, dict):
+                    summaries[player.get("steamid")] = player
+        friends = []
+        for identifier in identifiers:
+            player = summaries.get(identifier, {})
+            friends.append(
+                {
+                    "id": identifier,
+                    "name": player.get("personaname"),
+                    "avatar": player.get("avatarfull"),
+                    "online": bool(player.get("personastate", 0)),
+                    "game": player.get("gameextrainfo"),
+                }
+            )
+        friends.sort(key=lambda friend: (not friend["online"], friend["name"] or ""))
+        return {"configured": True, "friends": friends}
+    except (OSError, ValueError, urllib.error.URLError) as error:
+        logger.exception("No se pudieron obtener los amigos de Steam")
+        raise HTTPException(
+            status_code=503,
+            detail="No se pudieron obtener los amigos de Steam. Verifica la API Key.",
+        ) from error
+
+
+@app.post("/action/steam/launch", dependencies=[Depends(require_token)])
+def launch_steam_game(request: SteamLaunchRequest):
+    app_id = request.appid.strip()
+    if not app_id.isdigit():
+        raise HTTPException(status_code=400, detail="Identificador de juego no válido.")
+    return _open_target(f"steam://rungameid/{app_id}", f"el juego {app_id}")
+
+
+@app.post("/action/open-link", dependencies=[Depends(require_token)])
+def open_known_link(request: OpenLinkRequest):
+    targets = {
+        "discord": ("discord://", "Discord"),
+        "steam": ("steam://open/main", "Steam"),
+    }
+    target, label = targets[request.target]
+    return _open_target(target, label)
+
+
+# --- OBS Studio (obs-websocket 5.x) ---
+OBS_CLIENT_ACTIONS = {
+    "start_stream": "StartStream",
+    "stop_stream": "StopStream",
+    "toggle_stream": "ToggleStream",
+    "start_record": "StartRecord",
+    "stop_record": "StopRecord",
+    "toggle_record": "ToggleRecord",
+}
+
+
+def _obs_auth_string(password: str, authentication: dict) -> str:
+    secret = base64.b64encode(
+        hashlib.sha256(
+            (password + authentication.get("salt", "")).encode("utf-8")
+        ).digest()
+    ).decode("ascii")
+    return base64.b64encode(
+        hashlib.sha256(
+            (secret + authentication.get("challenge", "")).encode("utf-8")
+        ).digest()
+    ).decode("ascii")
+
+
+async def _obs_session(port: int, password: str, commands: list[tuple]) -> list[dict]:
+    """Ejecuta varias peticiones sobre una sola conexión con obs-websocket."""
+    try:
+        import websockets
+    except ImportError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Este agente no incluye el cliente de obs-websocket.",
+        ) from error
+    if not isinstance(port, int) or not 1 <= port <= 65535:
+        raise HTTPException(
+            status_code=400,
+            detail="El puerto de OBS debe estar entre 1 y 65535.",
+        )
+    try:
+        async with websockets.connect(
+            f"ws://127.0.0.1:{port}",
+            open_timeout=4,
+            close_timeout=2,
+            max_size=None,
+        ) as websocket:
+            hello = json.loads(await asyncio.wait_for(websocket.recv(), timeout=4))
+            if hello.get("op") != 0:
+                raise HTTPException(
+                    status_code=502,
+                    detail="obs-websocket devolvió un saludo inesperado.",
+                )
+            hello_data = hello.get("d", {})
+            identify = {"rpcVersion": hello_data.get("rpcVersion", 1)}
+            authentication = hello_data.get("authentication")
+            if authentication:
+                if not password:
+                    raise HTTPException(
+                        status_code=401,
+                        detail="OBS requiere la contraseña de WebSocket.",
+                    )
+                identify["authentication"] = _obs_auth_string(password, authentication)
+            await websocket.send(json.dumps({"op": 1, "d": identify}))
+            identified = json.loads(await asyncio.wait_for(websocket.recv(), timeout=4))
+            if identified.get("op") != 2:
+                raise HTTPException(
+                    status_code=401,
+                    detail="No se pudo autenticar con obs-websocket. Revisa la contraseña.",
+                )
+
+            results = []
+            for request_type, request_data in commands:
+                request_id = uuid.uuid4().hex
+                request_message = {
+                    "op": 6,
+                    "d": {"requestType": request_type, "requestId": request_id},
+                }
+                if request_data is not None:
+                    request_message["d"]["requestData"] = request_data
+                await websocket.send(json.dumps(request_message))
+                while True:
+                    message = json.loads(
+                        await asyncio.wait_for(websocket.recv(), timeout=5)
+                    )
+                    data = message.get("d", {})
+                    if message.get("op") == 7 and data.get("requestId") == request_id:
+                        status = data.get("requestStatus", {})
+                        if not status.get("result"):
+                            raise HTTPException(
+                                status_code=502,
+                                detail=status.get("comment")
+                                or "OBS rechazó la petición.",
+                            )
+                        results.append(data.get("responseData") or {})
+                        break
+            return results
+    except HTTPException:
+        raise
+    except Exception as error:  # noqa: BLE001 - errores variados de red/websocket
+        logger.warning("No se pudo contactar a obs-websocket: %s", error)
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "No se pudo conectar con OBS. Abre OBS 28 o superior con el "
+                "servidor WebSocket (Herramientas > WebSocket) activado."
+            ),
+        ) from error
+
+
+def _obs_connection_settings() -> tuple[int, str]:
+    integrations = _load_app_settings()["integrations"]
+    return integrations["obsPort"], integrations["obsPassword"]
+
+
+@app.get("/integrations/obs", dependencies=[Depends(require_token)])
+async def get_obs_status():
+    port, password = _obs_connection_settings()
+    try:
+        stream, record, scenes = await _obs_session(
+            port,
+            password,
+            [
+                ("GetStreamStatus", None),
+                ("GetRecordStatus", None),
+                ("GetSceneList", None),
+            ],
+        )
+    except HTTPException as error:
+        return {"connected": False, "detail": error.detail}
+    scene_list = [
+        item.get("sceneName")
+        for item in (scenes.get("scenes") or [])
+        if isinstance(item, dict) and item.get("sceneName")
+    ]
+    return {
+        "connected": True,
+        "streaming": bool(stream.get("outputActive")),
+        "recording": bool(record.get("outputActive")),
+        "scene": scenes.get("currentProgramSceneName"),
+        "scenes": scene_list,
+    }
+
+
+@app.post("/integrations/obs/action", dependencies=[Depends(require_token)])
+async def run_obs_action(request: ObsActionRequest):
+    port, password = _obs_connection_settings()
+    if request.action == "set_scene":
+        if not request.value:
+            raise HTTPException(status_code=400, detail="Falta la escena a activar.")
+        await _obs_session(
+            port,
+            password,
+            [("SetCurrentProgramScene", {"sceneName": request.value})],
+        )
+        return {"message": f"Escena activada: {request.value}"}
+    if request.action == "toggle_mute":
+        (inputs,) = await _obs_session(
+            port,
+            password,
+            [("GetInputList", {"inputKind": "wasapi_input_capture"})],
+        )
+        candidates = [
+            item.get("inputName")
+            for item in (inputs.get("inputs") or [])
+            if isinstance(item, dict) and item.get("inputName")
+        ]
+        if not candidates:
+            raise HTTPException(
+                status_code=404,
+                detail="No se encontró un micrófono en OBS.",
+            )
+        input_name = request.value or candidates[0]
+        (state,) = await _obs_session(
+            port,
+            password,
+            [("GetInputMute", {"inputName": input_name})],
+        )
+        muted = not bool(state.get("inputMuted"))
+        await _obs_session(
+            port,
+            password,
+            [("SetInputMute", {"inputName": input_name, "inputMuted": muted})],
+        )
+        return {
+            "message": "Micrófono silenciado" if muted else "Micrófono activado",
+            "muted": muted,
+        }
+    request_type = OBS_CLIENT_ACTIONS.get(request.action)
+    if request_type is None:
+        raise HTTPException(status_code=400, detail="Acción de OBS no válida.")
+    await _obs_session(port, password, [(request_type, None)])
+    return {"message": "Acción enviada a OBS."}
 
 
 def _create_tray_image():

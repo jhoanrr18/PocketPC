@@ -1,29 +1,31 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pocket_pc_mobile/models/app_item.dart';
+import 'package:pocket_pc_mobile/models/program_info.dart';
 import 'package:pocket_pc_mobile/screens/add_app_sheet.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('filters discoveries and confirms scripts before adding', (
+  testWidgets('lists installed programs and confirms scripts before adding', (
     tester,
   ) async {
-    const apps = [
-      AppItem(
-        id: 'browser',
+    const programs = [
+      ProgramInfo(
         name: 'Browser',
         path: r'C:\Apps\browser.exe',
         type: 'app',
+        ext: '.exe',
+        source: 'menu_inicio',
       ),
-      AppItem(
-        id: 'backup',
+      ProgramInfo(
         name: 'Backup Script',
         path: r'C:\PocketPC\scripts\backup.py',
         type: 'script',
+        ext: '.py',
+        source: 'scripts',
       ),
     ];
-    final added = <AppItem>[];
+    final added = <ProgramInfo>[];
     AddAppSheetResult? result;
 
     await tester.pumpWidget(
@@ -39,9 +41,14 @@ void main() {
                     expand: false,
                     initialChildSize: 0.9,
                     builder: (context, scrollController) => AddAppSheet(
-                      discoverApps: () async => apps,
-                      addApp: (app) async {
-                        added.add(app);
+                      loadPrograms: () async => programs,
+                      browse: (_) async => const BrowseResult(
+                        path: '',
+                        parent: null,
+                        entries: [],
+                      ),
+                      addApp: (program) async {
+                        added.add(program);
                       },
                       scrollController: scrollController,
                     ),
@@ -67,19 +74,14 @@ void main() {
     await tester.enterText(find.byType(TextField), '');
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Scripts'));
-    await tester.pumpAndSettle();
-    expect(find.text('Browser'), findsNothing);
-    expect(find.text('Backup Script'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Agregar Backup Script'));
+    await tester.tap(find.text('Backup Script'));
     await tester.pumpAndSettle();
     expect(find.text('Aprobar script'), findsOneWidget);
     await tester.tap(find.text('Aprobar y agregar'));
     await tester.pumpAndSettle();
 
     expect(added, hasLength(1));
-    expect(added.single.id, 'backup');
+    expect(added.single.path, r'C:\PocketPC\scripts\backup.py');
     expect(result, AddAppSheetResult.added);
   });
 }

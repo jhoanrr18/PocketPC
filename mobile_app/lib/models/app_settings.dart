@@ -55,6 +55,40 @@ double _readDouble(
   return value.toDouble();
 }
 
+int _readInt(
+  Map<String, dynamic> json,
+  String key, {
+  required int fallback,
+  int? minimum,
+  int? maximum,
+}) {
+  final value = json[key];
+  if (value == null) return fallback;
+  if (value is! num) {
+    throw FormatException('El campo "$key" debe ser numérico.');
+  }
+  final result = value.toInt();
+  if ((minimum != null && result < minimum) ||
+      (maximum != null && result > maximum)) {
+    throw FormatException('El valor de "$key" está fuera de rango.');
+  }
+  return result;
+}
+
+String _readOneOf(
+  Map<String, dynamic> json,
+  String key, {
+  required String fallback,
+  required Set<String> allowed,
+}) {
+  final value = json[key];
+  if (value == null) return fallback;
+  if (value is! String || !allowed.contains(value)) {
+    throw FormatException('El valor de "$key" no es válido.');
+  }
+  return value;
+}
+
 List<String> _readStringList(
   Map<String, dynamic> json,
   String key, {
@@ -86,6 +120,8 @@ class AppSettings {
     this.accessibility = const AccessibilitySettings(),
     this.pages = _defaultPages,
     this.widgets = const DashboardWidgets(),
+    this.integrations = const IntegrationSettings(),
+    this.media = const MediaSettings(),
   });
 
   final ThemeSettings theme;
@@ -93,6 +129,8 @@ class AppSettings {
   final AccessibilitySettings accessibility;
   final List<String> pages;
   final DashboardWidgets widgets;
+  final IntegrationSettings integrations;
+  final MediaSettings media;
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
     return AppSettings(
@@ -113,6 +151,10 @@ class AppSettings {
       widgets: DashboardWidgets.fromJson(
         _readObject(json['widgets'], 'widgets'),
       ),
+      integrations: IntegrationSettings.fromJson(
+        _readObject(json['integrations'], 'integrations'),
+      ),
+      media: MediaSettings.fromJson(_readObject(json['media'], 'media')),
     );
   }
 
@@ -122,6 +164,8 @@ class AppSettings {
     'accessibility': accessibility.toJson(),
     'pages': List<String>.of(pages),
     'widgets': widgets.toJson(),
+    'integrations': integrations.toJson(),
+    'media': media.toJson(),
   };
 
   AppSettings copyWith({
@@ -130,6 +174,8 @@ class AppSettings {
     AccessibilitySettings? accessibility,
     List<String>? pages,
     DashboardWidgets? widgets,
+    IntegrationSettings? integrations,
+    MediaSettings? media,
   }) {
     return AppSettings(
       theme: theme ?? this.theme,
@@ -137,6 +183,50 @@ class AppSettings {
       accessibility: accessibility ?? this.accessibility,
       pages: pages ?? this.pages,
       widgets: widgets ?? this.widgets,
+      integrations: integrations ?? this.integrations,
+      media: media ?? this.media,
+    );
+  }
+}
+
+class MediaSettings {
+  const MediaSettings({
+    this.showNowPlaying = true,
+    this.reactiveMargins = false,
+    this.marginStyle = 'waves',
+  });
+
+  final bool showNowPlaying;
+  final bool reactiveMargins;
+  final String marginStyle;
+
+  factory MediaSettings.fromJson(Map<String, dynamic> json) {
+    final marginStyle = _readString(json, 'marginStyle', fallback: 'waves');
+    if (!{'waves', 'bars', 'pulse'}.contains(marginStyle)) {
+      throw const FormatException('El estilo de los márgenes no es válido.');
+    }
+    return MediaSettings(
+      showNowPlaying: _readBool(json, 'showNowPlaying', fallback: true),
+      reactiveMargins: _readBool(json, 'reactiveMargins', fallback: false),
+      marginStyle: marginStyle,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'showNowPlaying': showNowPlaying,
+    'reactiveMargins': reactiveMargins,
+    'marginStyle': marginStyle,
+  };
+
+  MediaSettings copyWith({
+    bool? showNowPlaying,
+    bool? reactiveMargins,
+    String? marginStyle,
+  }) {
+    return MediaSettings(
+      showNowPlaying: showNowPlaying ?? this.showNowPlaying,
+      reactiveMargins: reactiveMargins ?? this.reactiveMargins,
+      marginStyle: marginStyle ?? this.marginStyle,
     );
   }
 }
@@ -289,12 +379,22 @@ class AccessibilitySettings {
     this.highContrast = false,
     this.reduceMotion = false,
     this.haptics = true,
+    this.keepScreenOn = false,
+    this.orientation = 'auto',
+    this.touchDensity = 'normal',
+    this.confirmPower = true,
+    this.clickSound = false,
   });
 
   final double textScale;
   final bool highContrast;
   final bool reduceMotion;
   final bool haptics;
+  final bool keepScreenOn;
+  final String orientation;
+  final String touchDensity;
+  final bool confirmPower;
+  final bool clickSound;
 
   factory AccessibilitySettings.fromJson(Map<String, dynamic> json) {
     return AccessibilitySettings(
@@ -308,6 +408,21 @@ class AccessibilitySettings {
       highContrast: _readBool(json, 'highContrast', fallback: false),
       reduceMotion: _readBool(json, 'reduceMotion', fallback: false),
       haptics: _readBool(json, 'haptics', fallback: true),
+      keepScreenOn: _readBool(json, 'keepScreenOn', fallback: false),
+      orientation: _readOneOf(
+        json,
+        'orientation',
+        fallback: 'auto',
+        allowed: const {'auto', 'portrait', 'landscape'},
+      ),
+      touchDensity: _readOneOf(
+        json,
+        'touchDensity',
+        fallback: 'normal',
+        allowed: const {'compact', 'normal', 'large'},
+      ),
+      confirmPower: _readBool(json, 'confirmPower', fallback: true),
+      clickSound: _readBool(json, 'clickSound', fallback: false),
     );
   }
 
@@ -316,6 +431,11 @@ class AccessibilitySettings {
     'highContrast': highContrast,
     'reduceMotion': reduceMotion,
     'haptics': haptics,
+    'keepScreenOn': keepScreenOn,
+    'orientation': orientation,
+    'touchDensity': touchDensity,
+    'confirmPower': confirmPower,
+    'clickSound': clickSound,
   };
 
   AccessibilitySettings copyWith({
@@ -323,12 +443,76 @@ class AccessibilitySettings {
     bool? highContrast,
     bool? reduceMotion,
     bool? haptics,
+    bool? keepScreenOn,
+    String? orientation,
+    String? touchDensity,
+    bool? confirmPower,
+    bool? clickSound,
   }) {
     return AccessibilitySettings(
       textScale: textScale ?? this.textScale,
       highContrast: highContrast ?? this.highContrast,
       reduceMotion: reduceMotion ?? this.reduceMotion,
       haptics: haptics ?? this.haptics,
+      keepScreenOn: keepScreenOn ?? this.keepScreenOn,
+      orientation: orientation ?? this.orientation,
+      touchDensity: touchDensity ?? this.touchDensity,
+      confirmPower: confirmPower ?? this.confirmPower,
+      clickSound: clickSound ?? this.clickSound,
+    );
+  }
+}
+
+class IntegrationSettings {
+  const IntegrationSettings({
+    this.discordClientId = '',
+    this.obsPort = 4455,
+    this.obsPassword = '',
+    this.steamId = '',
+    this.steamApiKey = '',
+  });
+
+  final String discordClientId;
+  final int obsPort;
+  final String obsPassword;
+  final String steamId;
+  final String steamApiKey;
+
+  factory IntegrationSettings.fromJson(Map<String, dynamic> json) {
+    return IntegrationSettings(
+      discordClientId: _readString(
+        json,
+        'discordClientId',
+        fallback: '',
+      ),
+      obsPort: _readInt(json, 'obsPort', fallback: 4455, minimum: 1, maximum: 65535),
+      obsPassword: _readString(json, 'obsPassword', fallback: ''),
+      steamId: _readString(json, 'steamId', fallback: ''),
+      steamApiKey: _readString(json, 'steamApiKey', fallback: ''),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'discordClientId': discordClientId,
+    'obsPort': obsPort,
+    'obsPassword': obsPassword,
+    'steamId': steamId,
+    'steamApiKey': steamApiKey,
+  };
+
+  IntegrationSettings copyWith({
+    String? discordClientId,
+    int? obsPort,
+    String? obsPassword,
+    String? steamId,
+    String? steamApiKey,
+  }) {
+    return IntegrationSettings(
+      discordClientId: discordClientId ?? this.discordClientId,
+      obsPort: obsPort ?? this.obsPort,
+      obsPassword: obsPassword ?? this.obsPassword,
+      steamId: steamId ?? this.steamId,
+      steamApiKey: steamApiKey ?? this.steamApiKey,
     );
   }
 }

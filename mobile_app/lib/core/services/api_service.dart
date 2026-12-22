@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 
 import '../../models/app_item.dart';
 import '../../models/app_settings.dart';
+import '../../models/process_info.dart';
+import '../../models/program_info.dart';
 
 class ApiException implements Exception {
   const ApiException(this.message);
@@ -120,6 +122,23 @@ class ApiService {
     return _decodeSettings(response);
   }
 
+  Future<List<String>> getPcBackgrounds() async {
+    final response = await _request(
+      () => http.get(
+        baseUri.replace(path: '/settings/backgrounds'),
+        headers: _headers,
+      ),
+    );
+    final data = _decodeResponse(response);
+    final files = data is Map ? data['files'] : null;
+    if (files is! List || files.any((file) => file is! String)) {
+      throw const FormatException(
+        'El PC devolvió una lista de fondos no válida.',
+      );
+    }
+    return List<String>.from(files);
+  }
+
   Future<SystemNetworkInfo> getSystemNetwork() async {
     final response = await _request(
       () =>
@@ -147,6 +166,14 @@ class ApiService {
 
   Future<void> openScriptsDirectory() async {
     await _post('/system/open-scripts', const {});
+  }
+
+  Future<void> verifyConnection() async {
+    final response = await _request(
+      () => http.get(baseUri.replace(path: '/stats'), headers: _headers),
+      timeout: const Duration(seconds: 6),
+    );
+    _decodeResponse(response);
   }
 
   Future<int> measurePing() async {
@@ -195,6 +222,41 @@ class ApiService {
     }).toList();
   }
 
+  Future<List<ProgramInfo>> getPrograms() => _getPrograms('/programs');
+
+  Future<BrowseResult> browse([String path = '']) async {
+    final uri = baseUri.replace(
+      path: '/browse',
+      queryParameters: path.isEmpty ? null : {'path': path},
+    );
+    final response = await _request(
+      () => http.get(uri, headers: _headers),
+    );
+    final data = _decodeResponse(response);
+    if (data is! Map) {
+      throw const FormatException('El PC devolvió una carpeta no válida.');
+    }
+    return BrowseResult.fromJson(Map<String, dynamic>.from(data));
+  }
+
+  Future<List<ProgramInfo>> _getPrograms(String path) async {
+    final response = await _request(
+      () => http.get(baseUri.replace(path: path), headers: _headers),
+    );
+    final data = _decodeResponse(response);
+    if (data is! List) {
+      throw const FormatException(
+        'El PC devolvió una lista de programas no válida.',
+      );
+    }
+    return data.map((item) {
+      if (item is! Map) {
+        throw const FormatException('El PC devolvió un programa no válido.');
+      }
+      return ProgramInfo.fromJson(Map<String, dynamic>.from(item));
+    }).toList();
+  }
+
   Future<void> openApp(String id) async {
     await _post('/action/open', {'app': id});
   }
@@ -223,8 +285,26 @@ class ApiService {
     await _post('/action/media', {'action': action});
   }
 
-  Future<void> sendPower(String action) async {
-    await _post('/action/power', {'action': action});
+  Future<List<ProcessInfo>> getProcesses() async {
+    final response = await _request(
+      () => http.get(baseUri.replace(path: '/processes'), headers: _headers),
+    );
+    final data = _decodeResponse(response);
+    if (data is! List) {
+      throw const FormatException(
+        'El PC devolvió una lista de procesos no válida.',
+      );
+    }
+    return data.map((item) {
+      if (item is! Map) {
+        throw const FormatException('El PC devolvió un proceso no válido.');
+      }
+      return ProcessInfo.fromJson(Map<String, dynamic>.from(item));
+    }).toList();
+  }
+
+  Future<void> sendPower(String action, {int? seconds}) async {
+    await _post('/action/power', {'action': action, 'seconds': ?seconds});
   }
 
   Future<void> _post(String path, Map<String, dynamic> body) async {

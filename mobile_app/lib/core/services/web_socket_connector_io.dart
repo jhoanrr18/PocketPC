@@ -5,5 +5,6 @@ WebSocketChannel connectWebSocket(Uri uri, String token) {
   return IOWebSocketChannel.connect(
     uri,
     headers: {'X-Token': token, 'X-PocketPC-Client': 'mobile'},
+    connectTimeout: const Duration(seconds: 6),
   );
 }

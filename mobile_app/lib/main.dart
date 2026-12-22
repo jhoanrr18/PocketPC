@@ -14,6 +14,8 @@ import 'core/theme/theme_presets.dart';
 import 'models/app_item.dart';
 import 'models/app_settings.dart';
 import 'models/pc_connection.dart';
+import 'models/process_info.dart';
+import 'models/program_info.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/energy_screen.dart';
 import 'screens/launcher_screen.dart';
@@ -21,6 +23,7 @@ import 'screens/media_screen.dart';
 import 'screens/qr_scanner_screen.dart';
 import 'screens/settings_screen.dart';
 import 'widgets/app_background_shell.dart';
+import 'widgets/reactive_margins.dart';
 
 void main() {
   runApp(const PocketPcApp());
@@ -84,13 +87,20 @@ class _ControlPageState extends State<ControlPage> {
   WebSocketChannel? _channel;
   Stream<Map<String, dynamic>>? _statsStream;
   Timer? _pingTimer;
+  Timer? _reconnectTimer;
   int? _pingMilliseconds;
   String? _pingError;
   bool _pingProbeRunning = false;
   String _status = 'Desconectado';
   bool _connecting = false;
+  String? _connectionError;
+  bool _shouldReconnect = false;
   String _selectedPage = 'dashboard';
   bool _syncNoticeShown = false;
+  final _mediaController = StreamController<MediaPlayback>.broadcast();
+  final _bandsNotifier = ValueNotifier<List<double>>(const []);
+  Map<String, dynamic> _latestMedia = const {};
+  List<double> _latestBands = const [];
 
   @override
   void didUpdateWidget(covariant ControlPage oldWidget) {
@@ -252,10 +262,16 @@ class _ControlPageState extends State<ControlPage> {
 
   Future<List<AppItem>> _loadApps() => _requireApi().getApps();
 
-  Future<List<AppItem>> _discoverApps() => _requireApi().discoverApps();
+  Future<List<ProgramInfo>> _loadPrograms() => _requireApi().getPrograms();
+
+  Future<BrowseResult> _browsePrograms(String path) =>
+      _requireApi().browse(path);
 
   Future<Uint8List> _loadMediaBytes(String filename) =>
       _requireApi().getMediaBytes(filename);
+
+  Future<List<String>> _loadPcBackgrounds() =>
+      _requireApi().getPcBackgrounds();
 
   Future<SystemNetworkInfo> _loadSystemNetwork() =>
       _requireApi().getSystemNetwork();
@@ -263,6 +279,8 @@ class _ControlPageState extends State<ControlPage> {
   Future<Uint8List> _loadPairingQr() => _requireApi().getPairingQr();
 
   Future<int> _measureAgentPing() => _requireApi().measurePing();
+
+  Future<List<ProcessInfo>> _loadProcesses() => _requireApi().getProcesses();
 
   Future<void> _openScriptsDirectory() => _runAction(
     () => _requireApi().openScriptsDirectory(),
@@ -293,13 +311,18 @@ class _ControlPageState extends State<ControlPage> {
     );
   }
 
-  Future<bool> _sendPower(String action) async {
+  Future<bool> _sendPower(String action, {int? seconds}) async {
     try {
-      await _requireApi().sendPower(action);
+      await _requireApi().sendPower(action, seconds: seconds);
       _showMessage(
-        action == 'cancel'
-            ? 'Cuenta regresiva cancelada.'
-            : 'Acción de energía enviada.',
+        switch (action) {
+          'cancel' => 'Cuenta regresiva cancelada.',
+          'hibernate' => 'Hibernación enviada al PC.',
+          'logout' => 'Cierre de sesión enviado al PC.',
+          'screen_off' => 'Pantalla del PC apagada.',
+          'shutdown' when seconds != null => 'Apagado programado en el PC.',
+          _ => 'Acción de energía enviada.',
+        },
       );
       return true;
     } on ApiException catch (error) {
@@ -334,6 +357,7 @@ class _ControlPageState extends State<ControlPage> {
   }
 
   Future<void> _connect() async {
+    if (_connecting) return;
     final server = _serverUri();
     if (server == null) {
       _showMessage(
@@ -352,52 +376,119 @@ class _ControlPageState extends State<ControlPage> {
     final api = ApiService(baseUri: server, token: token);
 
     _pingTimer?.cancel();
+    _reconnectTimer?.cancel();
     _pingMilliseconds = null;
     _pingError = null;
-    await _channel?.sink.close();
-    final channel = connectWebSocket(
-      server.replace(
-        scheme: server.scheme == 'https' ? 'wss' : 'ws',
-        path: '/ws/stats',
-      ),
-      token,
-    );
+    _resetMedia();
+    final previous = _channel;
+    _channel = null;
+    await previous?.sink.close();
+    if (!mounted) return;
+
     setState(() {
-      _channel = channel;
       _connecting = true;
       _status = 'Conectando...';
-      _statsStream = _watchStats(channel);
+      _connectionError = null;
     });
 
     try {
-      await channel.ready;
-      if (mounted && identical(_channel, channel)) {
-        setState(() {
-          _connecting = false;
-          _status = 'Conectado';
-        });
-        _startPingMonitor(api, channel);
-      }
-      if (mounted && identical(_channel, channel)) {
-        try {
-          await _applyAppSettings(await api.getSettings());
-        } on ApiException catch (error) {
-          _showMessage(
-            'No se pudieron sincronizar los ajustes: ${error.message}',
-          );
-        } on FormatException catch (error) {
-          _showMessage('No se pudieron leer los ajustes: ${error.message}');
-        }
-      }
-    } catch (error) {
-      if (mounted && identical(_channel, channel)) {
-        setState(() {
-          _connecting = false;
-          _status = 'Error de conexión';
-        });
-        _showMessage('No se pudo conectar con el PC: $error');
-      }
+      await api.verifyConnection();
+    } on ApiException catch (error) {
+      _failConnection(_connectionErrorMessage(error, server.port));
+      return;
+    } on FormatException catch (error) {
+      _failConnection(_connectionErrorMessage(error, server.port));
+      return;
     }
+
+    if (!mounted) return;
+
+    final WebSocketChannel channel;
+    try {
+      channel = connectWebSocket(
+        server.replace(
+          scheme: server.scheme == 'https' ? 'wss' : 'ws',
+          path: '/ws/stats',
+        ),
+        token,
+      );
+      await channel.ready.timeout(const Duration(seconds: 6));
+    } catch (error) {
+      _failConnection(_connectionErrorMessage(error, server.port));
+      return;
+    }
+
+    if (!mounted) {
+      await channel.sink.close();
+      return;
+    }
+
+    setState(() {
+      _channel = channel;
+      _statsStream = _watchStats(channel);
+      _connecting = false;
+      _status = 'Conectado';
+      _connectionError = null;
+      _shouldReconnect = true;
+    });
+    _startPingMonitor(api, channel);
+
+    try {
+      await _applyAppSettings(await api.getSettings());
+    } on ApiException catch (error) {
+      _showMessage('No se pudieron sincronizar los ajustes: ${error.message}');
+    } on FormatException catch (error) {
+      _showMessage('No se pudieron leer los ajustes: ${error.message}');
+    }
+  }
+
+  void _failConnection(String message) {
+    if (!mounted) return;
+    setState(() {
+      _connecting = false;
+      _status = 'Error de conexión';
+      _connectionError = message;
+    });
+    _showMessage(message);
+  }
+
+  String _connectionErrorMessage(Object error, int port) {
+    final text = error.toString().toLowerCase();
+    if (error is TimeoutException ||
+        text.contains('tardó demasiado') ||
+        text.contains('timeout') ||
+        text.contains('timed out')) {
+      return 'La conexión tardó demasiado (puerto $port bloqueado). '
+          'Verifica que el Wi-Fi del PC esté como red privada y que el '
+          'Firewall permita el puerto $port.';
+    }
+    if (text.contains('token') ||
+        text.contains('401') ||
+        text.contains('403') ||
+        text.contains('no autorizado')) {
+      return 'Token de acceso incorrecto. Vuelve a escanear el QR o revisa '
+          'el token en pc_agent/config.json.';
+    }
+    if (text.contains('refused') ||
+        text.contains('no such host') ||
+        text.contains('failed host lookup') ||
+        text.contains('unreachable') ||
+        text.contains('no route')) {
+      return 'No se pudo conectar al PC (puerto $port). Verifica que el '
+          'agente esté abierto en esa IP y que el Firewall permita la conexión.';
+    }
+    return 'No se pudo conectar al PC (puerto $port). Verifica que el agente '
+        'esté abierto, la dirección IP sea correcta y el Firewall permita la '
+        'conexión.';
+  }
+
+  void _scheduleReconnect() {
+    if (!_shouldReconnect || _reconnectTimer?.isActive == true) return;
+    _reconnectTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted && _shouldReconnect && !_connecting) {
+        unawaited(_connect());
+      }
+    });
   }
 
   Future<void> _scanQr() async {
@@ -412,45 +503,59 @@ class _ControlPageState extends State<ControlPage> {
 
   Future<void> _forgetPc() async {
     _pingTimer?.cancel();
+    _reconnectTimer?.cancel();
+    _shouldReconnect = false;
     _pingMilliseconds = null;
     _pingError = null;
-    await _channel?.sink.close();
+    _resetMedia();
+    final channel = _channel;
+    _channel = null;
+    await channel?.sink.close();
     await _storage.clearConnection();
     _addressController.clear();
     _tokenController.clear();
     if (!mounted) return;
     setState(() {
-      _channel = null;
       _statsStream = null;
       _connecting = false;
       _status = 'Desconectado';
+      _connectionError = null;
     });
     _showMessage('Se olvidó la conexión guardada.');
   }
 
   Stream<Map<String, dynamic>> _watchStats(WebSocketChannel channel) {
-    final decoded = channel.stream.map((event) {
-      final value = jsonDecode(event as String);
-      if (value is! Map) {
-        throw const FormatException('Formato de estadísticas no válido.');
-      }
-      final message = Map<String, dynamic>.from(value);
-      if (message['type'] == 'settings_updated') {
-        final settings = message['settings'];
-        if (settings is! Map) {
-          throw const FormatException('El PC envió ajustes no válidos.');
-        }
-        unawaited(
-          _applyAppSettings(
-            AppSettings.fromJson(Map<String, dynamic>.from(settings)),
-          ),
-        );
-      } else {
-        message['ping_ms'] = _pingMilliseconds;
-        if (_pingError != null) message['ping_error'] = _pingError;
-      }
-      return message;
-    });
+    final decoded = channel.stream
+        .map((event) {
+          final value = jsonDecode(event as String);
+          if (value is! Map) {
+            throw const FormatException('Formato de estadísticas no válido.');
+          }
+          final message = Map<String, dynamic>.from(value);
+          switch (message['type']) {
+            case 'audio':
+              _handleAudioFrame(message);
+            case 'settings_updated':
+              final settings = message['settings'];
+              if (settings is! Map) {
+                throw const FormatException('El PC envió ajustes no válidos.');
+              }
+              unawaited(
+                _applyAppSettings(
+                  AppSettings.fromJson(Map<String, dynamic>.from(settings)),
+                ),
+              );
+            default:
+              if (message['media'] != null) {
+                _applyMediaMetadata(message['media']);
+                _emitPlayback();
+              }
+              message['ping_ms'] = _pingMilliseconds;
+              if (_pingError != null) message['ping_error'] = _pingError;
+          }
+          return message;
+        })
+        .where((message) => message['type'] != 'audio');
 
     return decoded.transform(
       StreamTransformer<
@@ -460,10 +565,18 @@ class _ControlPageState extends State<ControlPage> {
         handleError: (error, stackTrace, sink) {
           if (mounted && identical(_channel, channel)) {
             _pingTimer?.cancel();
+            final message = _connectionErrorMessage(
+              error,
+              _serverUri()?.port ?? 8000,
+            );
             setState(() {
               _connecting = false;
-              _status = 'Error de conexión';
+              _status = 'Desconectado';
+              _connectionError = message;
             });
+            _scheduleReconnect();
+            sink.addError(ApiException(message), stackTrace);
+            return;
           }
           sink.addError(error, stackTrace);
         },
@@ -473,7 +586,11 @@ class _ControlPageState extends State<ControlPage> {
             setState(() {
               _connecting = false;
               _status = 'Desconectado';
+              _connectionError =
+                  'Se perdió la conexión con el PC. Reintentando '
+                  'automáticamente...';
             });
+            _scheduleReconnect();
           }
           sink.close();
         },
@@ -511,6 +628,43 @@ class _ControlPageState extends State<ControlPage> {
     }
   }
 
+  void _handleAudioFrame(Map<String, dynamic> message) {
+    final rawBands = message['audio_bands'];
+    _latestBands = rawBands is List
+        ? rawBands.map((value) => (value as num).toDouble()).toList()
+        : const [];
+    _applyMediaMetadata(message['media'], keepBands: true);
+    _bandsNotifier.value = _latestBands;
+    _emitPlayback();
+  }
+
+  void _applyMediaMetadata(Object? media, {bool keepBands = false}) {
+    if (media is! Map) return;
+    _latestMedia = Map<String, dynamic>.from(media);
+    if (!keepBands && _latestMedia['status'] != 'playing') {
+      _latestBands = const [];
+      _bandsNotifier.value = _latestBands;
+    }
+  }
+
+  void _emitPlayback() {
+    if (_mediaController.isClosed) return;
+    _mediaController.add(
+      MediaPlayback(info: _latestMedia, bands: _latestBands),
+    );
+  }
+
+  void _resetMedia() {
+    _latestMedia = const {};
+    _latestBands = const [];
+    _bandsNotifier.value = _latestBands;
+    _emitPlayback();
+  }
+
+  void _changeMediaSettings(MediaSettings media) {
+    _changeAppSettingsLocally(widget.settings.copyWith(media: media));
+  }
+
   void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -521,8 +675,11 @@ class _ControlPageState extends State<ControlPage> {
   @override
   void dispose() {
     _pingTimer?.cancel();
+    _reconnectTimer?.cancel();
     _addressController.dispose();
     _tokenController.dispose();
+    _mediaController.close();
+    _bandsNotifier.dispose();
     _channel?.sink.close();
     super.dispose();
   }
@@ -533,23 +690,38 @@ class _ControlPageState extends State<ControlPage> {
       'dashboard': DashboardScreen(
         stream: _statsStream,
         status: _status,
+        connectionError: _connectionError,
         widgets: widget.settings.widgets,
+        loadProcesses: _loadProcesses,
       ),
       'launcher': LauncherScreen(
         loadApps: _loadApps,
-        discoverApps: _discoverApps,
+        loadPrograms: _loadPrograms,
+        browse: _browsePrograms,
         openApp: _openApp,
         addApp: _addApp,
         deleteApp: _deleteApp,
         connectionStatus: _status,
       ),
-      'media': MediaScreen(onAction: _sendMedia),
+      'media': MediaScreen(
+        stream: _mediaController.stream,
+        settings: widget.settings.media,
+        onAction: _sendMedia,
+        onSettingsChanged: _changeMediaSettings,
+      ),
       'energy': EnergyScreen(
-        onAction: (action) async {
-          await _sendPower(action);
-        },
+        onAction: _sendPower,
         onPowerAction: _sendPower,
         authorizeCriticalAction: _authorizeCriticalAction,
+        statsStream: _statsStream,
+        confirmCritical: widget.settings.accessibility.confirmPower,
+        onConfirmCriticalChanged: (value) => _changeAppSettingsLocally(
+          widget.settings.copyWith(
+            accessibility: widget.settings.accessibility.copyWith(
+              confirmPower: value,
+            ),
+          ),
+        ),
       ),
       'settings': SettingsScreen(
         settings: widget.settings,
@@ -561,6 +733,7 @@ class _ControlPageState extends State<ControlPage> {
         tokenController: _tokenController,
         status: _status,
         connecting: _connecting,
+        connectionError: _connectionError,
         onConnect: _connect,
         onScanQr: _scanQr,
         onForget: _forgetPc,
@@ -568,6 +741,8 @@ class _ControlPageState extends State<ControlPage> {
         loadPairingQr: _loadPairingQr,
         measurePing: _measureAgentPing,
         openScripts: _openScriptsDirectory,
+        loadPcBackgrounds: _loadPcBackgrounds,
+        loadBackgroundBytes: _loadMediaBytes,
       ),
     };
     final destinationsById = {
@@ -598,6 +773,12 @@ class _ControlPageState extends State<ControlPage> {
       loadMediaBytes: _loadMediaBytes,
       onBackgroundError: (error) =>
           _showMessage('No se pudo cargar el fondo multimedia: $error'),
+      overlay: widget.settings.media.reactiveMargins
+          ? ReactiveMargins(
+              bands: _bandsNotifier,
+              style: widget.settings.media.marginStyle,
+            )
+          : null,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final wideLayout = constraints.maxWidth >= 600;

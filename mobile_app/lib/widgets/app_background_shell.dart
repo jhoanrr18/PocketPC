@@ -16,6 +16,7 @@ class AppBackgroundShell extends StatefulWidget {
     this.token,
     this.loadMediaBytes,
     this.onBackgroundError,
+    this.overlay,
     super.key,
   });
 
@@ -25,6 +26,7 @@ class AppBackgroundShell extends StatefulWidget {
   final String? token;
   final Future<Uint8List> Function(String filename)? loadMediaBytes;
   final ValueChanged<Object>? onBackgroundError;
+  final Widget? overlay;
 
   @override
   State<AppBackgroundShell> createState() => _AppBackgroundShellState();
@@ -247,6 +249,8 @@ class _AppBackgroundShellState extends State<AppBackgroundShell> {
               ),
             ),
           MediaQuery(data: mediaQuery, child: widget.child),
+          if (widget.overlay != null)
+            Positioned.fill(child: widget.overlay!),
         ],
       ),
     );

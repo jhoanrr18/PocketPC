@@ -1,37 +1,37 @@
-import { useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, X } from "lucide-react";
-import { request, mediaURL, type Settings, type Stats } from "./api/client";
+import { useEffect, useRef, useState } from "react";
+import { request, mediaURL, type MediaInfo, type Preferences, type SecurityInfo, type Settings, type Stats } from "./api/client";
 import { watch } from "./api/websocket";
 import { createStore } from "./settingsStore";
 import { applyTheme } from "./theme/themeEngine";
 import { Sidebar, items } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { Styles } from "./components/Styles";
+import { PagesSection } from "./components/PagesSection";
+import { ShortcutsSection, type Shortcut } from "./components/ShortcutsSection";
+import { BackgroundSection } from "./components/BackgroundSection";
+import {
+  HardwareSection,
+  type ChartType,
+  type Process,
+  type Sample,
+} from "./components/HardwareSection";
+import { ErrorBanner } from "./components/ErrorBanner";
+import { AgentConsoleSection } from "./components/AgentConsoleSection";
+import { DiscordSection } from "./components/DiscordSection";
+import { SteamSection } from "./components/SteamSection";
+import { ObsSection } from "./components/ObsSection";
+import { AccessibilitySection } from "./components/AccessibilitySection";
+import { ConnectionSection } from "./components/ConnectionSection";
+import { GeneralSection } from "./components/GeneralSection";
+import { AdvancedSection } from "./components/AdvancedSection";
+import { NowPlayingSection } from "./components/NowPlayingSection";
+import { ReactiveMargins } from "./components/ReactiveMargins";
+import {
+  diagnoseConnectionError,
+  websocketDisconnected,
+  type ConnectionError,
+} from "./utils/connectionErrors";
 
-function Toggle({
-  label,
-  on,
-  set,
-  disabled = false,
-}: {
-  label: string;
-  on: boolean;
-  set: (next: boolean) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <label className="row">
-      {label}
-      <input
-        type="checkbox"
-        role="switch"
-        checked={on}
-        disabled={disabled}
-        onChange={() => set(!on)}
-      />
-    </label>
-  );
-}
 const pages: Record<string, string> = {
   dashboard: "Panel principal",
   launcher: "Lanzador",
@@ -39,13 +39,12 @@ const pages: Record<string, string> = {
   energy: "Energía",
   settings: "Ajustes",
 };
-type Shortcut = { name: string; path: string };
 export default function App() {
   const [section, select] = useState("Estilos y Colores");
   const [s, set] = useState<Settings>();
   const [stats, live] = useState<Stats | null>(null);
   const [status, show] = useState("");
-  const [error, warn] = useState("");
+  const [diag, setDiag] = useState<ConnectionError | null>(null);
   const [qr, display] = useState("");
   const [media, background] = useState("");
   const [net, network] = useState<Record<string, string>>({});
@@ -54,12 +53,17 @@ export default function App() {
   const [bundled, available] = useState(false);
   const [starting, waiting] = useState(false);
   const [startup, login] = useState<boolean | null>(null);
+  const [preferences, setPreferences] = useState<Preferences | null>(null);
+  const [security, setSecurity] = useState<SecurityInfo | null>(null);
+  const [version, setVersion] = useState("1.0.0");
+  const [chart, setChart] = useState<ChartType>("donut");
+  const [history, sample] = useState<Sample[]>([]);
+  const [procs, procsList] = useState<Process[]>([]);
+  const [procsError, procsFail] = useState<string | null>(null);
+  const [nowPlaying, setNowPlaying] = useState<MediaInfo | null>(null);
+  const bandsRef = useRef<number[]>([]);
   function fail(e: unknown) {
-    warn(
-      String(e)
-        .replace(/^.*Error: /, "")
-        .replace("fetch failed", "No se pudo conectar al agente local."),
-    );
+    setDiag(diagnoseConnectionError(e));
   }
   const [store] = useState(() =>
     createStore(
@@ -74,21 +78,76 @@ export default function App() {
   async function refresh() {
     try {
       store.receive(await request("settings"));
-      warn("");
+      setDiag(null);
     } catch (e) {
       fail(e);
+    }
+  }
+  async function reloadApps() {
+    try {
+      list(await request("apps"));
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function addApp(name: string, path: string) {
+    try {
+      await request("add", { name, path });
+      await reloadApps();
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function deleteApp(id: string) {
+    try {
+      await request("removeApp", id);
+      await reloadApps();
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function runApp(id: string) {
+    try {
+      await request("openApp", id);
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function browse() {
+    try {
+      return (await request("browse")) || "";
+    } catch (e) {
+      fail(e);
+      return "";
     }
   }
   useEffect(() => {
     refresh();
     request("bundled").then(available).catch(fail);
     request("startup").then(login).catch(fail);
+    request("prefs").then(setPreferences).catch(fail);
+    request("security").then(setSecurity).catch(() => {});
+    request("appVersion").then(setVersion).catch(() => {});
     return watch(
       (event) => {
+        if (event && event.type === "audio" && event.audio_bands) {
+          bandsRef.current = event.audio_bands;
+          return;
+        }
         live(event);
         if (!event) {
           set(undefined);
           display("");
+          bandsRef.current = [];
+          setNowPlaying(null);
+          setDiag((current) =>
+            current && current.kind !== "ws" ? current : websocketDisconnected(),
+          );
+        } else {
+          if (event.media) setNowPlaying(event.media);
+          if (event.media && event.media.status !== "playing")
+            bandsRef.current = [];
+          setDiag((current) => (current?.kind === "ws" ? null : current));
         }
       },
       store.receive,
@@ -96,25 +155,61 @@ export default function App() {
     );
   }, []);
   useEffect(() => {
-    if (section === "Wi-Fi & Tailscale" || section === "Consola / Agente")
+    if (section === "Conexión del teléfono" || section === "Consola / Agente")
       request("network").then(network).catch(fail);
     if (["Atajos", "Discord", "Steam", "OBS Studio"].includes(section))
       request("apps").then(list).catch(fail);
-    if (section === "Ping") {
-      const probe = async () => {
-        const start = performance.now();
-        try {
-          await request("ping");
-          latency(Math.round(performance.now() - start));
-        } catch (e) {
-          latency(undefined);
-          fail(e);
-        }
-      };
-      probe();
-      const id = setInterval(probe, 3000);
-      return () => clearInterval(id);
+  }, [section, !!stats]);
+  useEffect(() => {
+    if (!stats) {
+      latency(undefined);
+      return;
     }
+    const probe = async () => {
+      const start = performance.now();
+      try {
+        await request("ping");
+        latency(Math.round(performance.now() - start));
+      } catch {
+        latency(undefined);
+      }
+    };
+    probe();
+    const id = setInterval(probe, 3000);
+    return () => clearInterval(id);
+  }, [!!stats]);
+  useEffect(() => {
+    if (!stats) return;
+    sample((prev) =>
+      [
+        ...prev,
+        {
+          cpu: stats.cpu ?? 0,
+          ram: stats.ram?.porcentaje ?? 0,
+          disk: stats.disco?.porcentaje ?? 0,
+        },
+      ].slice(-30),
+    );
+  }, [stats]);
+  useEffect(() => {
+    if (section !== "Hardware en vivo" || !stats) return;
+    let disposed = false;
+    const poll = async () => {
+      try {
+        const result = (await request("processes")) as Process[];
+        if (disposed) return;
+        procsList(Array.isArray(result) ? result : []);
+        procsFail(null);
+      } catch {
+        if (!disposed) procsFail("No se pudo leer el consumo por aplicación.");
+      }
+    };
+    poll();
+    const id = setInterval(poll, 3000);
+    return () => {
+      disposed = true;
+      clearInterval(id);
+    };
   }, [section, !!stats]);
   useEffect(() => {
     let disposed = false,
@@ -136,6 +231,13 @@ export default function App() {
   }, [s?.background.filename, s?.theme.oledMode]);
   useEffect(() => () => URL.revokeObjectURL(qr), [qr]);
   const showQR = () => mediaURL("qr").then(display).catch(fail);
+  function savePreference(patch: Partial<Preferences>) {
+    setPreferences((current) => (current ? { ...current, ...patch } : current));
+    request("setPref", patch).then(setPreferences).catch(fail);
+  }
+  function reloadSecurity() {
+    request("security").then(setSecurity).catch(() => {});
+  }
   const config = (
     <button
       onClick={() =>
@@ -150,41 +252,22 @@ export default function App() {
   const a = s?.accessibility,
     b = s?.background;
   const flags = {
-    "Modo OLED": s?.theme.oledMode,
-    "Reducir movimiento": a?.reduceMotion,
-    Ping: s?.widgets.showPing,
     "Fondo Multimedia": b ? !!b.filename : undefined,
   };
   const edit = store.edit;
   function panel(s: Settings) {
-    const { widgets: w, accessibility: a, background: b } = s;
-    function access(
-      key: keyof Settings["accessibility"],
-      value: boolean | number,
-    ) {
-      edit((x) => ({
-        ...x,
-        accessibility: { ...x.accessibility, [key]: value },
-      }));
-    }
-    function widget(key: keyof Settings["widgets"], label: string) {
-      return (
-        <Toggle
-          label={label}
-          on={w[key]}
-          set={(v) =>
-            edit((x) => ({ ...x, widgets: { ...x.widgets, [key]: v } }))
-          }
-        />
-      );
-    }
+    const { background: b } = s;
     function savePages(next: string[]) {
       edit((x) => ({ ...x, pages: next }));
     }
-    function move(i: number, by: number) {
-      const copy = [...s.pages];
-      copy.splice(i + by, 0, ...copy.splice(i, 1));
-      savePages(copy);
+    function saveIntegration(
+      key: keyof Settings["integrations"],
+      value: string | number,
+    ) {
+      edit((x) => ({
+        ...x,
+        integrations: { ...x.integrations, [key]: value },
+      }));
     }
     switch (section) {
       case "Estilos y Colores":
@@ -196,223 +279,173 @@ export default function App() {
         );
       case "Páginas":
         return (
-          <article>
-            <h2>Orden en el teléfono</h2>
-            {[
-              ...s.pages,
-              ...Object.keys(pages).filter((id) => !s.pages.includes(id)),
-            ].map((id, i) => {
-              const visible = s.pages.includes(id);
-              return (
-                <div className="flex items-center gap-2" key={id}>
-                  <Toggle
-                    label={pages[id]}
-                    on={visible}
-                    disabled={visible && s.pages.length === 1}
-                    set={(on) =>
-                      savePages(
-                        on ? [...s.pages, id] : s.pages.filter((k) => k !== id),
-                      )
-                    }
-                  />
-                  <button
-                    aria-label="Subir"
-                    disabled={!visible || !i}
-                    onClick={() => move(i, -1)}
-                  >
-                    <ArrowUp size={16} />
-                  </button>
-                  <button
-                    aria-label="Bajar"
-                    disabled={i >= s.pages.length - 1}
-                    onClick={() => move(i, 1)}
-                  >
-                    <ArrowDown size={16} />
-                  </button>
-                </div>
-              );
-            })}
-          </article>
+          <PagesSection
+            pages={s.pages}
+            allIds={Object.keys(pages)}
+            savePages={savePages}
+          />
+        );
+      case "Atajos":
+        return (
+          <ShortcutsSection
+            apps={apps}
+            onAdd={addApp}
+            onDelete={deleteApp}
+            onRun={runApp}
+            onBrowse={browse}
+          />
         );
       case "Fondo Multimedia":
         return (
-          <article>
-            <h2>Imagen, GIF o video</h2>
-            {s.theme.oledMode && <p>Desactiva OLED para ver el fondo.</p>}
-            <input
-              type="file"
-              accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm"
-              disabled={status === "Guardando…"}
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                e.target.value = "";
-                try {
-                  store.receive(
-                    await request("upload", {
-                      bytes: await file.arrayBuffer(),
-                      name: file.name,
-                    }),
-                  );
-                } catch (e) {
-                  fail(e);
-                }
-              }}
-            />
-            {(["blur", "opacity"] as const).map((k) => (
-              <label className="row" key={k}>
-                {k === "blur" ? "Desenfoque" : "Opacidad"} · {b[k]}
-                <input
-                  type="range"
-                  min="0"
-                  max={k === "blur" ? 30 : 1}
-                  step={k === "blur" ? 1 : 0.01}
-                  value={b[k]}
-                  onChange={(e) => {
-                    const value = +e.target.value;
-                    edit((x) => ({
-                      ...x,
-                      background: { ...x.background, [k]: value },
-                    }));
-                  }}
-                />
-              </label>
-            ))}
-            <button
-              disabled={!b.filename || status === "Guardando…"}
-              onClick={() => request("remove").then(store.receive).catch(fail)}
-            >
-              Quitar fondo
-            </button>
-          </article>
+          <BackgroundSection
+            background={b}
+            previewURL={media}
+            oledMode={s.theme.oledMode}
+            saving={status === "Guardando…"}
+            onUpload={async (file) => {
+              try {
+                store.receive(
+                  await request("upload", {
+                    bytes: await file.arrayBuffer(),
+                    name: file.name,
+                  }),
+                );
+              } catch (e) {
+                fail(e);
+              }
+            }}
+            onRemove={() =>
+              request("remove").then(store.receive).catch(fail)
+            }
+            onChange={(key, value) =>
+              edit((x) => ({
+                ...x,
+                background: { ...x.background, [key]: value },
+              }))
+            }
+          />
         );
       case "Hardware en vivo":
         return (
-          <article>
-            {widget("showCpu", "CPU · " + (stats?.cpu ?? "—") + " %")}
-            {widget(
-              "showRam",
-              "RAM · " + (stats?.ram?.porcentaje ?? "—") + " %",
-            )}
-            {widget("showThreads", "Hilos · " + (stats?.hilos_activos ?? "—"))}
-            {widget(
-              "showDisk",
-              "Disco · " + (stats?.disco?.porcentaje ?? "—") + " %",
-            )}
-          </article>
-        );
-      case "Ping":
-        return (
-          <article>
-            <h2>{ping ?? "—"} ms</h2>
-            <p>Tiempo de ida y vuelta al agente local, cada 3 segundos.</p>
-            {widget("showPing", "Mostrar ping en el teléfono")}
-          </article>
-        );
-      case "Modo OLED":
-        return (
-          <article>
-            <Toggle
-              label="Fondo negro puro"
-              on={s.theme.oledMode}
-              set={(oledMode) =>
-                edit((x) => ({ ...x, theme: { ...x.theme, oledMode } }))
-              }
-            />
-          </article>
+          <HardwareSection
+            stats={stats}
+            history={history}
+            chartType={chart}
+            setChartType={setChart}
+            widgets={s.widgets}
+            onToggleWidget={(key, value) =>
+              edit((x) => ({ ...x, widgets: { ...x.widgets, [key]: value } }))
+            }
+            processes={procs}
+            processesError={procsError}
+          />
         );
       case "Pantalla / Accesibilidad":
         return (
-          <article>
-            <label className="row">
-              Texto del teléfono · {Math.round(a.textScale * 100)} %
-              <input
-                type="range"
-                min=".5"
-                max="2"
-                step=".05"
-                value={a.textScale}
-                onChange={(e) => access("textScale", +e.target.value)}
-              />
-            </label>
-            <Toggle
-              label="Alto contraste"
-              on={a.highContrast}
-              set={(v) => access("highContrast", v)}
-            />
-            <Toggle
-              label="Vibración"
-              on={a.haptics}
-              set={(v) => access("haptics", v)}
-            />
-          </article>
-        );
-      case "Reducir movimiento":
-        return (
-          <article>
-            <Toggle
-              label="Reducir movimiento en el teléfono"
-              on={a.reduceMotion}
-              set={(v) => access("reduceMotion", v)}
-            />
-          </article>
-        );
-      case "Carpeta de scripts":
-        return (
-          <article>
-            <h2>pc_agent / scripts</h2>
-            <button onClick={() => request("scripts").catch(fail)}>
-              Abrir en el Explorador
-            </button>
-          </article>
+          <AccessibilitySection
+            value={s.accessibility}
+            onChange={(patch) =>
+              edit((x) => ({
+                ...x,
+                accessibility: { ...x.accessibility, ...patch },
+              }))
+            }
+          />
         );
       case "Conexión del teléfono":
         return (
-          <article>
-            <h2>Conexiones móviles activas · {stats?.phones ?? "—"}</h2>
-            <button onClick={showQR}>Mostrar QR</button>
-          </article>
+          <ConnectionSection
+            stats={stats}
+            net={net}
+            onRefreshNetwork={() =>
+              request("network").then(network).catch(fail)
+            }
+            onShowQR={showQR}
+          />
         );
       case "Consola / Agente":
-      case "Wi-Fi & Tailscale":
         return (
-          <article>
-            <h2>{stats ? "Agente conectado" : "Sin conexión"}</h2>
-            <p>
-              IPv4 local　{net.local_ipv4 ?? "—"}　·　Puerto {net.port ?? "—"}
-            </p>
-            <p>Tailscale　{net.tailscale_ipv4 ?? "Sin detectar"}</p>
-            <button
-              onClick={() => request("network").then(network).catch(fail)}
-            >
-              Actualizar red
-            </button>
-          </article>
+          <AgentConsoleSection
+            stats={stats}
+            net={net}
+            ping={ping}
+            status={status}
+            onRefreshNetwork={() =>
+              request("network").then(network).catch(fail)
+            }
+          />
+        );
+      case "Discord":
+        return (
+          <DiscordSection
+            apps={apps}
+            onAdd={addApp}
+            onDelete={deleteApp}
+            onRun={runApp}
+            onBrowse={browse}
+            integrations={s.integrations}
+            onSave={saveIntegration}
+          />
+        );
+      case "Steam":
+        return (
+          <SteamSection
+            apps={apps}
+            onAdd={addApp}
+            onDelete={deleteApp}
+            onRun={runApp}
+            onBrowse={browse}
+            integrations={s.integrations}
+            onSave={saveIntegration}
+          />
+        );
+      case "OBS Studio":
+        return (
+          <ObsSection
+            apps={apps}
+            onAdd={addApp}
+            onDelete={deleteApp}
+            onRun={runApp}
+            onBrowse={browse}
+            integrations={s.integrations}
+            onSave={saveIntegration}
+          />
+        );
+      case "Música en vivo":
+        return (
+          <NowPlayingSection
+            media={nowPlaying}
+            bands={bandsRef}
+            settings={s.media}
+            onChange={(patch) =>
+              edit((x) => ({ ...x, media: { ...x.media, ...patch } }))
+            }
+            onAction={(action) =>
+              request("mediaAction", action).catch(fail)
+            }
+          />
         );
       case "General":
         return (
-          <article>
-            {startup === null ? (
-              "El inicio automático se configura desde el ejecutable instalado."
-            ) : (
-              <Toggle
-                label="Abrir Pocket PC Admin al iniciar Windows"
-                on={startup}
-                set={(v) => request("startup", v).then(login).catch(fail)}
-              />
-            )}
-          </article>
+          <GeneralSection
+            startup={startup}
+            onStartup={(value) =>
+              request("startup", value).then(login).catch(fail)
+            }
+            preferences={preferences}
+            onPreference={savePreference}
+            version={version}
+          />
         );
       case "Avanzado":
         return (
-          <article>
-            <h2>Configuración local</h2>
-            {config}
-            <button onClick={refresh}>Sincronizar ahora</button>
-          </article>
+          <AdvancedSection
+            security={security}
+            onError={fail}
+            onSync={refresh}
+            onReloadSecurity={reloadSecurity}
+          />
         );
-      case "Webhooks":
-        return <article>Esta versión del agente no admite webhooks.</article>;
       default:
         return (
           <article>
@@ -470,7 +503,21 @@ export default function App() {
   }
   return (
     <>
-      <TopBar connected={!!stats} phones={stats?.phones} qr={showQR} />
+      <ReactiveMargins
+        bands={bandsRef}
+        style={s?.media.marginStyle ?? "waves"}
+        enabled={!!s?.media.reactiveMargins}
+      />
+      <TopBar
+        connected={!!stats}
+        phones={stats?.phones}
+        qr={showQR}
+        ping={ping}
+        showPing={s?.widgets.showPing}
+        onTogglePing={(value) =>
+          edit((x) => ({ ...x, widgets: { ...x.widgets, showPing: value } }))
+        }
+      />
       <div className="layout">
         <Sidebar active={section} select={select} flags={flags} />
         <main key={section}>
@@ -487,13 +534,12 @@ export default function App() {
             </div>
           )}
           <section>
-            {error && (
-              <div role="alert">
-                {error}
-                <button onClick={() => warn("")}>
-                  <X size={16} />
-                </button>
-              </div>
+            {diag && (
+              <ErrorBanner
+                error={diag}
+                onRetry={() => request("retry").then(refresh).catch(fail)}
+                onDismiss={() => setDiag(null)}
+              />
             )}
             <div className="heading">
               <h3>{items.find((i) => i[1] === section)?.[0]}</h3>
@@ -522,7 +568,7 @@ export default function App() {
                     disabled={starting}
                     onClick={() => {
                       waiting(true);
-                      warn("");
+                      setDiag(null);
                       request("launch")
                         .then(refresh)
                         .catch(fail)

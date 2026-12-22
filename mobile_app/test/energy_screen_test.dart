@@ -13,7 +13,7 @@ void main() {
         home: Scaffold(
           body: EnergyScreen(
             onAction: (action) async => actions.add(action),
-            onPowerAction: (action) async {
+            onPowerAction: (action, {int? seconds}) async {
               powerActions.add(action);
               return true;
             },
@@ -29,12 +29,46 @@ void main() {
     expect(find.text('Reiniciar en 30 s'), findsOneWidget);
     expect(find.text('Apagar en 30 s'), findsOneWidget);
     expect(find.byKey(const ValueKey('scheduled-power-banner')), findsNothing);
-    expect(find.text('Cancelar apagado/reinicio'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('energy-Bloquear pantalla')));
     await tester.pump();
     expect(actions, ['lock']);
     expect(powerActions, isEmpty);
+  });
+
+  testWidgets('runs the extra power actions from the options card', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final actions = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EnergyScreen(
+            onAction: (action) async => actions.add(action),
+            onPowerAction: (action, {int? seconds}) async => true,
+            authorizeCriticalAction: () async => true,
+          ),
+        ),
+      ),
+    );
+
+    final hibernate = find.byKey(const ValueKey('energy-Hibernar'));
+    await tester.ensureVisible(hibernate);
+    await tester.pumpAndSettle();
+    await tester.tap(hibernate);
+    await tester.pump();
+    expect(actions, ['hibernate']);
+
+    final logout = find.byKey(const ValueKey('energy-Cerrar sesión'));
+    await tester.ensureVisible(logout);
+    await tester.pumpAndSettle();
+    await tester.tap(logout);
+    await tester.pump();
+    expect(actions, ['hibernate', 'logout']);
   });
 
   testWidgets('shows a live countdown only after scheduling succeeds', (
@@ -48,7 +82,7 @@ void main() {
         home: Scaffold(
           body: EnergyScreen(
             onAction: (_) async {},
-            onPowerAction: (action) async {
+            onPowerAction: (action, {int? seconds}) async {
               powerActions.add(action);
               return scheduleSucceeds;
             },
@@ -58,7 +92,12 @@ void main() {
       ),
     );
 
-    await tester.tap(find.byKey(const ValueKey('energy-Reiniciar en 30 s')));
+    final restartCard = find.byKey(const ValueKey('energy-Reiniciar en 30 s'));
+    final shutdownCard = find.byKey(const ValueKey('energy-Apagar en 30 s'));
+
+    await tester.ensureVisible(restartCard);
+    await tester.pumpAndSettle();
+    await tester.tap(restartCard);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Reiniciar'));
     await tester.pumpAndSettle();
@@ -67,7 +106,7 @@ void main() {
 
     authorized = true;
     scheduleSucceeds = false;
-    await tester.tap(find.byKey(const ValueKey('energy-Reiniciar en 30 s')));
+    await tester.tap(restartCard);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Reiniciar'));
     await tester.pumpAndSettle();
@@ -75,7 +114,9 @@ void main() {
     expect(find.byKey(const ValueKey('scheduled-power-banner')), findsNothing);
 
     scheduleSucceeds = true;
-    await tester.tap(find.byKey(const ValueKey('energy-Apagar en 30 s')));
+    await tester.ensureVisible(shutdownCard);
+    await tester.pumpAndSettle();
+    await tester.tap(shutdownCard);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Apagar'));
     await tester.pumpAndSettle();
@@ -95,13 +136,60 @@ void main() {
     expect(powerActions, ['restart', 'shutdown', 'cancel']);
     expect(find.byKey(const ValueKey('scheduled-power-banner')), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('energy-Reiniciar en 30 s')));
+    await tester.ensureVisible(restartCard);
+    await tester.pumpAndSettle();
+    await tester.tap(restartCard);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Reiniciar'));
     await tester.pumpAndSettle();
     for (var second = 0; second < 30; second++) {
       await tester.pump(const Duration(seconds: 1));
     }
+    expect(find.byKey(const ValueKey('scheduled-power-banner')), findsNothing);
+  });
+
+  testWidgets('schedules a quick shutdown timer and can cancel it', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final powerActions = <String>[];
+    final timerSeconds = <int?>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EnergyScreen(
+            onAction: (_) async {},
+            onPowerAction: (action, {int? seconds}) async {
+              powerActions.add(action);
+              timerSeconds.add(seconds);
+              return true;
+            },
+            authorizeCriticalAction: () async => true,
+          ),
+        ),
+      ),
+    );
+
+    final timerButton = find.byKey(const ValueKey('shutdown-timer-15 min'));
+    await tester.ensureVisible(timerButton);
+    await tester.pumpAndSettle();
+    await tester.tap(timerButton);
+    await tester.pumpAndSettle();
+
+    expect(powerActions, ['shutdown']);
+    expect(timerSeconds, [900]);
+    expect(find.text('Apagando en 15:00'), findsOneWidget);
+
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('shutdown-timer-cancel')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('shutdown-timer-cancel')));
+    await tester.pumpAndSettle();
+    expect(powerActions, ['shutdown', 'cancel']);
     expect(find.byKey(const ValueKey('scheduled-power-banner')), findsNothing);
   });
 }

@@ -28,6 +28,9 @@ class SettingsScreen extends StatefulWidget {
     required this.loadPairingQr,
     required this.measurePing,
     required this.openScripts,
+    this.loadPcBackgrounds,
+    this.loadBackgroundBytes,
+    this.connectionError,
     super.key,
   });
 
@@ -40,6 +43,7 @@ class SettingsScreen extends StatefulWidget {
   final TextEditingController tokenController;
   final String status;
   final bool connecting;
+  final String? connectionError;
   final Future<void> Function() onConnect;
   final Future<void> Function() onScanQr;
   final Future<void> Function() onForget;
@@ -47,6 +51,8 @@ class SettingsScreen extends StatefulWidget {
   final Future<Uint8List> Function() loadPairingQr;
   final Future<int> Function() measurePing;
   final Future<void> Function() openScripts;
+  final Future<List<String>> Function()? loadPcBackgrounds;
+  final Future<Uint8List> Function(String filename)? loadBackgroundBytes;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -149,28 +155,66 @@ class _SettingsScreenState extends State<SettingsScreen> {
         label.toLowerCase().contains(query);
   }
 
-  Widget _section(String title, List<_SettingsRow> rows) {
+  Widget _section({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required List<_SettingsRow> rows,
+  }) {
     final visibleRows = rows
         .where((row) => _matches(title, row.label))
         .toList();
     if (visibleRows.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
 
     return Card(
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: const EdgeInsets.only(bottom: 14),
+      elevation: 0,
+      color: scheme.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
+      ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              title.toUpperCase(),
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                letterSpacing: 1.1,
-                fontWeight: FontWeight.w700,
-                color: Theme.of(context).colorScheme.secondary,
-              ),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    color: scheme.primary.withValues(alpha: 0.14),
+                  ),
+                  child: Icon(icon, size: 20, color: scheme.primary),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             for (final row in visibleRows) row.builder(),
           ],
         ),
@@ -253,6 +297,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         onChanged: _changeSettings,
         onUpload: widget.uploadBackground,
         onDelete: widget.deleteBackground,
+        loadPcBackgrounds: widget.loadPcBackgrounds,
+        loadBackgroundBytes: widget.loadBackgroundBytes,
       ),
     ),
   );
@@ -290,6 +336,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onEditBackground: _openBackgroundEditor,
             status: widget.status,
             connecting: widget.connecting,
+            connectionError: widget.connectionError,
             addressController: widget.addressController,
             tokenController: widget.tokenController,
             onConnect: widget.onConnect,
@@ -310,67 +357,84 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final theme = _settings.theme;
     final accessibility = _settings.accessibility;
     final widgets = _settings.widgets;
+    final background = _settings.background;
     final rows = <Widget>[
-      _section('Diseño y estilo', [
-        _SettingsRow(
-          label: 'Estilos y Colores',
-          builder: () => ListTile(
-            key: const ValueKey('setting-theme'),
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Estilos y Colores'),
-            subtitle: const Text('Paletas y combinación personalizada'),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(_paletteName()),
-                const SizedBox(width: 8),
-                const Icon(Icons.chevron_right),
-              ],
-            ),
-            onTap: _openThemeEditor,
-          ),
-        ),
-        _SettingsRow(
-          label: 'Modo OLED',
-          builder: () => _switchRow(
-            keyName: 'setting-oled',
-            title: 'Modo OLED',
-            subtitle: 'Usa fondo negro puro para ahorrar batería',
-            value: theme.oledMode,
-            onChanged: (value) => _changeSettings(
-              _settings.copyWith(theme: theme.copyWith(oledMode: value)),
-            ),
-          ),
-        ),
-        _SettingsRow(
-          label: 'Fondo Multimedia',
-          builder: () => ListTile(
-            key: const ValueKey('setting-background'),
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Fondo Multimedia'),
-            subtitle: Text(
-              _settings.background.filename ?? 'Sin fondo configurado',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _openBackgroundEditor,
-          ),
-        ),
-        for (final page in _pages)
+      _section(
+        icon: Icons.palette_outlined,
+        title: 'Apariencia y Tema',
+        subtitle: 'Estilos, colores y páginas visibles',
+        rows: [
           _SettingsRow(
-            label: 'Páginas visibles ${page.label}',
-            builder: () => _switchRow(
-              keyName: 'setting-page-${page.id}',
-              title: page.label,
-              subtitle: 'Página visible',
-              value: _settings.pages.contains(page.id),
-              enabled: page.id != 'settings',
-              onChanged: (value) => _togglePage(page.id, value),
+            label: 'Estilos y Colores',
+            builder: () => ListTile(
+              key: const ValueKey('setting-theme'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Estilos y Colores'),
+              subtitle: const Text('Paletas y combinación personalizada'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(_paletteName()),
+                  const SizedBox(width: 8),
+                  const Icon(Icons.chevron_right),
+                ],
+              ),
+              onTap: _openThemeEditor,
             ),
           ),
-      ]),
-      _section('Accesibilidad', [
+          _SettingsRow(
+            label: 'Modo OLED',
+            builder: () => _switchRow(
+              keyName: 'setting-oled',
+              title: 'Modo OLED',
+              subtitle: 'Usa fondo negro puro para ahorrar batería',
+              value: theme.oledMode,
+              onChanged: (value) => _changeSettings(
+                _settings.copyWith(theme: theme.copyWith(oledMode: value)),
+              ),
+            ),
+          ),
+          for (final page in _pages)
+            _SettingsRow(
+              label: 'Página ${page.label}',
+              builder: () => _switchRow(
+                keyName: 'setting-page-${page.id}',
+                title: page.label,
+                subtitle: 'Página visible',
+                value: _settings.pages.contains(page.id),
+                enabled: page.id != 'settings',
+                onChanged: (value) => _togglePage(page.id, value),
+              ),
+            ),
+        ],
+      ),
+      _section(
+        icon: Icons.wallpaper_outlined,
+        title: 'Fondo Multimedia',
+        subtitle: 'Imagen o video de fondo del teléfono',
+        rows: [
+          _SettingsRow(
+            label: 'Fondo Multimedia',
+            builder: () => ListTile(
+              key: const ValueKey('setting-background'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Fondo Multimedia'),
+              subtitle: Text(
+                background.filename ?? 'Sin fondo configurado',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _openBackgroundEditor,
+            ),
+          ),
+        ],
+      ),
+      _section(
+        icon: Icons.accessibility_new_outlined,
+        title: 'Accesibilidad',
+        subtitle: 'Texto, contraste y respuesta táctil',
+        rows: [
         _SettingsRow(
           label: 'Escala de texto',
           builder: () => ListTile(
@@ -439,8 +503,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ),
-      ]),
-      _section('Widgets y datos', [
+        ],
+      ),
+      _section(
+        icon: Icons.dashboard_customize_outlined,
+        title: 'Widgets y datos',
+        subtitle: 'Métricas del PC en el Dashboard',
+        rows: [
         _SettingsRow(
           label: 'CPU',
           builder: () => _switchRow(
@@ -496,8 +565,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ),
-      ]),
-      _section('Conexión y sistema', [
+        ],
+      ),
+      _section(
+        icon: Icons.lan_outlined,
+        title: 'Conexión y PC',
+        subtitle: 'Dirección, token y emparejamiento',
+        rows: [
         _SettingsRow(
           label: 'Estado de conexión',
           builder: () => ListTile(
@@ -513,6 +587,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             padding: const EdgeInsets.only(bottom: 12),
             child: TextField(
               controller: widget.addressController,
+              enabled: !widget.connecting,
               keyboardType: TextInputType.url,
               decoration: InputDecoration(
                 labelText: 'Dirección del PC',
@@ -535,6 +610,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             padding: const EdgeInsets.only(bottom: 16),
             child: TextField(
               controller: widget.tokenController,
+              enabled: !widget.connecting,
               obscureText: true,
               decoration: InputDecoration(
                 labelText: 'Token de seguridad',
@@ -552,41 +628,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         _SettingsRow(
           label: 'Escanear QR Conectar',
-          builder: () => Row(
+          builder: () => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: widget.onScanQr,
-                  icon: const Icon(Icons.qr_code_scanner),
-                  label: const Text('Escanear QR'),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 16,
-                      horizontal: 12,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: widget.connecting ? null : widget.onConnect,
-                  icon: Icon(widget.connecting ? Icons.sync : Icons.link),
-                  label: Text(widget.connecting ? 'Conectando...' : 'Conectar'),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 16,
-                      horizontal: 12,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: widget.connecting ? null : widget.onScanQr,
+                      icon: const Icon(Icons.qr_code_scanner),
+                      label: const Text('Escanear QR'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 16,
+                          horizontal: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: widget.connecting ? null : widget.onConnect,
+                      icon: widget.connecting
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.link),
+                      label: Text(
+                        widget.connecting ? 'Conectando...' : 'Conectar',
+                      ),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 16,
+                          horizontal: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
+              if (widget.connecting)
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: Text('Conectando al PC...'),
+                ),
+              if (!widget.connecting && widget.connectionError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.error_outline,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          widget.connectionError!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
             ],
           ),
         ),
@@ -605,7 +722,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ),
-      ]),
+        ],
+      ),
+      _section(
+        icon: Icons.info_outline,
+        title: 'Acerca de',
+        subtitle: 'Información de la aplicación',
+        rows: [
+          _SettingsRow(
+            label: 'Versión de la app',
+            builder: () => const ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.phone_android),
+              title: Text('Pocket PC'),
+              subtitle: Text('Control remoto para tu PC'),
+              trailing: Text('v1.0.1'),
+            ),
+          ),
+          _SettingsRow(
+            label: 'Privacidad local',
+            builder: () => const ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.lock_outline),
+              title: Text('Local y privado'),
+              subtitle: Text('Tus datos no salen de tu red'),
+            ),
+          ),
+        ],
+      ),
     ];
 
     return ListView(
@@ -960,18 +1104,36 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
   }
 }
 
+String _backgroundTypeFor(String filename) {
+  final lower = filename.toLowerCase();
+  if (lower.endsWith('.gif')) return 'gif';
+  if (lower.endsWith('.mp4') || lower.endsWith('.webm')) return 'video';
+  return 'image';
+}
+
+IconData _backgroundIcon(String filename) =>
+    switch (_backgroundTypeFor(filename)) {
+      'gif' => Icons.gif_box_outlined,
+      'video' => Icons.movie_outlined,
+      _ => Icons.image_outlined,
+    };
+
 class _BackgroundEditorSheet extends StatefulWidget {
   const _BackgroundEditorSheet({
     required this.settings,
     required this.onChanged,
     required this.onUpload,
     required this.onDelete,
+    this.loadPcBackgrounds,
+    this.loadBackgroundBytes,
   });
 
   final AppSettings settings;
   final ValueChanged<AppSettings> onChanged;
   final Future<AppSettings?> Function(PlatformFile file) onUpload;
   final Future<AppSettings?> Function() onDelete;
+  final Future<List<String>> Function()? loadPcBackgrounds;
+  final Future<Uint8List> Function(String filename)? loadBackgroundBytes;
 
   @override
   State<_BackgroundEditorSheet> createState() => _BackgroundEditorSheetState();
@@ -981,6 +1143,9 @@ class _BackgroundEditorSheetState extends State<_BackgroundEditorSheet> {
   late AppSettings _settings;
   bool _picking = false;
   bool _deleting = false;
+  bool _loadingPc = false;
+  String? _previewFilename;
+  Future<Uint8List>? _previewFuture;
 
   @override
   void initState() {
@@ -994,10 +1159,25 @@ class _BackgroundEditorSheetState extends State<_BackgroundEditorSheet> {
     if (oldWidget.settings != widget.settings) _settings = widget.settings;
   }
 
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   void _updateBackground(BackgroundSettings background) {
     final updated = _settings.copyWith(background: background);
     setState(() => _settings = updated);
     widget.onChanged(updated);
+  }
+
+  Future<Uint8List> _previewBytes(String filename) {
+    if (_previewFilename != filename || _previewFuture == null) {
+      _previewFilename = filename;
+      _previewFuture = widget.loadBackgroundBytes!(filename);
+    }
+    return _previewFuture!;
   }
 
   Future<void> _pickBackground() async {
@@ -1012,15 +1192,52 @@ class _BackgroundEditorSheetState extends State<_BackgroundEditorSheet> {
         if (mounted && settings != null) setState(() => _settings = settings);
       }
     } on PlatformException catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('No se pudo elegir el archivo: ${error.message}'),
-          ),
-        );
-      }
+      _showMessage('No se pudo elegir el archivo: ${error.message}');
     } finally {
       if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _choosePcBackground() async {
+    final loader = widget.loadPcBackgrounds;
+    if (loader == null) return;
+    setState(() => _loadingPc = true);
+    try {
+      final files = await loader();
+      if (!mounted) return;
+      if (files.isEmpty) {
+        setState(() => _loadingPc = false);
+        _showMessage('El PC no tiene fondos guardados todavía.');
+        return;
+      }
+      setState(() => _loadingPc = false);
+      final selected = await showModalBottomSheet<String>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        clipBehavior: Clip.antiAlias,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        builder: (context) => _PcBackgroundPicker(
+          files: files,
+          current: _settings.background.filename,
+        ),
+      );
+      if (selected == null) return;
+      _updateBackground(
+        _settings.background.copyWith(
+          type: _backgroundTypeFor(selected),
+          filename: selected,
+        ),
+      );
+      _showMessage('Fondo del PC aplicado.');
+    } on ApiException catch (error) {
+      _showMessage(error.message);
+    } on FormatException catch (error) {
+      _showMessage(error.message);
+    } finally {
+      if (mounted) setState(() => _loadingPc = false);
     }
   }
 
@@ -1028,41 +1245,152 @@ class _BackgroundEditorSheetState extends State<_BackgroundEditorSheet> {
     setState(() => _deleting = true);
     try {
       final settings = await widget.onDelete();
-      if (mounted && settings != null) setState(() => _settings = settings);
+      if (mounted && settings != null) {
+        setState(() {
+          _settings = settings;
+          _previewFuture = null;
+          _previewFilename = null;
+        });
+      }
     } finally {
       if (mounted) setState(() => _deleting = false);
     }
   }
 
+  Widget _previewPlaceholder(String label) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      height: 160,
+      width: double.infinity,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.image_outlined, color: scheme.onSurfaceVariant),
+          const SizedBox(height: 8),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPreview(BackgroundSettings background) {
+    final filename = background.filename;
+    final loader = widget.loadBackgroundBytes;
+    if (filename == null || loader == null) {
+      return _previewPlaceholder('Sin fondo configurado');
+    }
+    if (background.type == 'video') {
+      return _previewPlaceholder('Video guardado en el PC');
+    }
+    return FutureBuilder<Uint8List>(
+      key: ValueKey('background-preview-$filename'),
+      future: _previewBytes(filename),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const SizedBox(
+            height: 160,
+            child: Center(child: CircularProgressIndicator()),
+          );
+        }
+        final bytes = snapshot.data;
+        if (snapshot.hasError || bytes == null) {
+          return _previewPlaceholder('No se pudo cargar la vista previa');
+        }
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: SizedBox(
+            height: 180,
+            width: double.infinity,
+            child: Image.memory(
+              bytes,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) =>
+                  _previewPlaceholder('Vista previa no disponible'),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final background = _settings.background;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Fondo Multimedia',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
+          Text('Fondo Multimedia', style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
-          Text(background.filename ?? 'Sin fondo configurado'),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            key: const ValueKey('background-upload'),
-            onPressed: _picking ? null : _pickBackground,
-            icon: Icon(_picking ? Icons.sync : Icons.upload_file),
-            label: Text(_picking ? 'Abriendo archivos...' : 'Elegir archivo'),
-          ),
-          if (background.type != 'none')
-            TextButton.icon(
-              key: const ValueKey('background-delete'),
-              onPressed: _deleting ? null : _deleteBackground,
-              icon: const Icon(Icons.delete_outline),
-              label: Text(_deleting ? 'Eliminando...' : 'Eliminar fondo'),
+          Text(
+            'Elige una imagen o video desde el teléfono o tómalo del PC.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
             ),
-          const SizedBox(height: 12),
+          ),
+          const SizedBox(height: 16),
+          _buildPreview(background),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  key: const ValueKey('background-upload'),
+                  onPressed: _picking ? null : _pickBackground,
+                  icon: Icon(_picking ? Icons.sync : Icons.phone_android),
+                  label: Text(
+                    _picking ? 'Abriendo...' : 'Elegir del teléfono',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const ValueKey('background-pick-pc'),
+                  onPressed: (_loadingPc || widget.loadPcBackgrounds == null)
+                      ? null
+                      : _choosePcBackground,
+                  icon: Icon(_loadingPc ? Icons.sync : Icons.computer),
+                  label: Text(
+                    _loadingPc ? 'Cargando...' : 'Elegir del PC',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (background.filename != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                background.filename!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          const SizedBox(height: 16),
           Text('Opacidad · ${background.opacity.toStringAsFixed(1)}'),
           Slider(
             key: const ValueKey('background-opacity'),
@@ -1085,9 +1413,75 @@ class _BackgroundEditorSheetState extends State<_BackgroundEditorSheet> {
             onChanged: (value) =>
                 _updateBackground(background.copyWith(blur: value)),
           ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const ValueKey('background-delete'),
+              onPressed: (background.type == 'none' || _deleting)
+                  ? null
+                  : _deleteBackground,
+              icon: const Icon(Icons.delete_outline),
+              label: Text(_deleting ? 'Eliminando...' : 'Quitar fondo'),
+            ),
+          ),
           const Text(
             'Formatos: PNG, JPG, WebP, GIF, MP4 y WebM. Los límites de tamaño '
             'se validan en el PC.',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Selector de fondos ya guardados en el PC.
+class _PcBackgroundPicker extends StatelessWidget {
+  const _PcBackgroundPicker({required this.files, this.current});
+
+  final List<String> files;
+  final String? current;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+            child: Row(
+              children: [
+                Icon(Icons.computer, color: theme.colorScheme.primary),
+                const SizedBox(width: 10),
+                Text('Fondos en el PC', style: theme.textTheme.titleMedium),
+              ],
+            ),
+          ),
+          Flexible(
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: files.length,
+              itemBuilder: (context, index) {
+                final file = files[index];
+                final selected = file == current;
+                return ListTile(
+                  key: ValueKey('pc-background-$file'),
+                  leading: Icon(
+                    _backgroundIcon(file),
+                    color: selected ? theme.colorScheme.primary : null,
+                  ),
+                  title: Text(
+                    file,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: selected ? const Icon(Icons.check) : null,
+                  onTap: () => Navigator.pop(context, file),
+                );
+              },
+            ),
           ),
         ],
       ),

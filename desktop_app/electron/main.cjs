@@ -1,10 +1,107 @@
-const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  Tray,
+  Menu,
+  nativeImage,
+  shell,
+  session,
+} = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const WebSocket = require("ws");
-let win, socket, retry, credentials, agent;
+let win, socket, retry, credentials, agent, tray;
 function agentDirectory() {
   return path.join(app.getPath("userData"), "agent");
+}
+const DEFAULT_PREFERENCES = {
+  language: "es",
+  timeFormat: "24",
+  temperature: "c",
+  startMinimized: false,
+  closeToTray: false,
+  notifyConnect: true,
+  notifyUpdates: true,
+};
+function preferencesPath() {
+  return path.join(app.getPath("userData"), "preferences.json");
+}
+function readPreferences() {
+  try {
+    const data = JSON.parse(fs.readFileSync(preferencesPath(), "utf8"));
+    return { ...DEFAULT_PREFERENCES, ...data };
+  } catch {
+    return { ...DEFAULT_PREFERENCES };
+  }
+}
+function writePreferences(patch) {
+  const next = { ...readPreferences(), ...patch };
+  fs.writeFileSync(preferencesPath(), JSON.stringify(next, null, 2) + "\n");
+  return next;
+}
+function activeConfigPath() {
+  const saved = app.getPath("userData") + "/agent-path";
+  if (fs.existsSync(saved)) {
+    const file = fs.readFileSync(saved, "utf8");
+    if (file && fs.existsSync(file)) return file;
+  }
+  const local = path.join(agentDirectory(), "config.json");
+  if (fs.existsSync(local)) return local;
+  return null;
+}
+function trayIcon() {
+  const size = 16;
+  const buffer = Buffer.alloc(size * size * 4);
+  const center = (size - 1) / 2;
+  const radius = size / 2 - 1;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = x - center;
+      const dy = y - center;
+      if (dx * dx + dy * dy > radius * radius) continue;
+      const index = (y * size + x) * 4;
+      buffer[index] = 0xd4; // B
+      buffer[index + 1] = 0xf5; // G
+      buffer[index + 2] = 0x00; // R
+      buffer[index + 3] = 0xff; // A
+    }
+  }
+  return nativeImage.createFromBitmap(buffer, { width: size, height: size });
+}
+function showWindow() {
+  if (!win || win.isDestroyed()) return;
+  win.show();
+  win.focus();
+}
+function createTray() {
+  if (tray) return;
+  tray = new Tray(trayIcon());
+  tray.setToolTip("Pocket PC Admin");
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Abrir Pocket PC Admin", click: showWindow },
+      { type: "separator" },
+      {
+        label: "Salir",
+        click: () => {
+          app.isQuitting = true;
+          app.quit();
+        },
+      },
+    ]),
+  );
+  tray.on("click", showWindow);
+}
+function restartAgentWithPrevious(previous) {
+  if (!previous) return;
+  fetch("http://127.0.0.1:" + previous.port + "/system/restart", {
+    method: "POST",
+    headers: { "X-Token": previous.token },
+    redirect: "error",
+    signal: AbortSignal.timeout(2000),
+  }).catch(() => {});
 }
 async function launchAgent() {
   const dir = agentDirectory();
@@ -107,10 +204,23 @@ const routes = {
   ping: ["GET", "/system/ping"],
   qr: ["GET", "/system/pairing-qr"],
   scripts: ["POST", "/system/open-scripts"],
+  listScripts: ["GET", "/system/scripts"],
+  logs: ["GET", "/system/logs"],
+  restart: ["POST", "/system/restart"],
   upload: ["POST", "/settings/background"],
   remove: ["DELETE", "/settings/background"],
   apps: ["GET", "/apps"],
+  processes: ["GET", "/processes"],
   add: ["POST", "/apps"],
+  discord: ["GET", "/integrations/discord"],
+  steam: ["GET", "/integrations/steam"],
+  steamDeals: ["GET", "/integrations/steam/deals"],
+  steamFriends: ["GET", "/integrations/steam/friends"],
+  steamLaunch: ["POST", "/action/steam/launch"],
+  openLink: ["POST", "/action/open-link"],
+  obs: ["GET", "/integrations/obs"],
+  obsAction: ["POST", "/integrations/obs/action"],
+  mediaAction: ["POST", "/action/media"],
 };
 ipcMain.handle("request", async (e, key, value) => {
   if (e.senderFrame !== win.webContents.mainFrame)
@@ -140,6 +250,103 @@ ipcMain.handle("request", async (e, key, value) => {
     connect();
     return true;
   }
+  if (key === "prefs") return readPreferences();
+  if (key === "setPref") return writePreferences(value);
+  if (key === "appVersion") return app.getVersion();
+  if (key === "clearCache") {
+    await session.defaultSession.clearCache();
+    return true;
+  }
+  if (key === "openConfigFolder") {
+    const file = activeConfigPath();
+    if (file) shell.showItemInFolder(file);
+    else await shell.openPath(agentDirectory());
+    return true;
+  }
+  if (key === "exportConfig") {
+    const file = activeConfigPath();
+    if (!file) throw Error("No se encontró el config.json del agente");
+    const result = await dialog.showSaveDialog(win, {
+      title: "Exportar configuración",
+      defaultPath: "pocketpc-config.json",
+      filters: [{ name: "config.json", extensions: ["json"] }],
+    });
+    if (result.canceled || !result.filePath) return false;
+    fs.copyFileSync(file, result.filePath);
+    return true;
+  }
+  if (key === "importConfig") {
+    const result = await dialog.showOpenDialog(win, {
+      filters: [{ name: "config.json", extensions: ["json"] }],
+      properties: ["openFile"],
+    });
+    if (result.canceled) return false;
+    const incoming = config(result.filePaths[0]);
+    const target = activeConfigPath();
+    if (!target) throw Error("No se encontró el config.json del agente");
+    fs.copyFileSync(result.filePaths[0], target);
+    credentials = incoming;
+    fs.writeFileSync(app.getPath("userData") + "/agent-path", target);
+    connect();
+    return true;
+  }
+  if (key === "security") {
+    if (!credentials) return null;
+    return {
+      token: credentials.token,
+      port: credentials.port,
+      configPath: activeConfigPath(),
+    };
+  }
+  if (key === "updateConfig") {
+    const file = activeConfigPath();
+    if (!file) throw Error("No se encontró el config.json del agente");
+    const current = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (value && typeof value.token === "string") current.token = value.token;
+    if (value && value.port !== undefined) current.port = Number(value.port);
+    if (typeof current.token !== "string" || current.token.length < 32)
+      throw Error("El token debe tener al menos 32 caracteres");
+    if (
+      !Number.isInteger(current.port) ||
+      current.port < 1 ||
+      current.port > 65535
+    )
+      throw Error("El puerto debe estar entre 1 y 65535");
+    const previous = credentials ? { ...credentials } : null;
+    fs.writeFileSync(file, JSON.stringify(current, null, 2) + "\n");
+    credentials = { token: current.token, port: current.port };
+    restartAgentWithPrevious(previous);
+    setTimeout(connect, 1500);
+    return { token: credentials.token, port: credentials.port };
+  }
+  if (key === "factoryReset") {
+    if (credentials) {
+      try {
+        await fetch(
+          "http://127.0.0.1:" + credentials.port + "/system/reset-settings",
+          {
+            method: "POST",
+            headers: { "X-Token": credentials.token },
+            redirect: "error",
+            signal: AbortSignal.timeout(6000),
+          },
+        );
+      } catch {}
+    }
+    fs.rmSync(preferencesPath(), { force: true });
+    return readPreferences();
+  }
+  if (key === "browse") {
+    const result = await dialog.showOpenDialog(win, {
+      title: "Seleccionar programa",
+      properties: ["openFile"],
+      filters: [
+        { name: "Programas", extensions: ["exe", "bat", "cmd", "lnk", "py"] },
+        { name: "Todos los archivos", extensions: ["*"] },
+      ],
+    });
+    return result.canceled ? "" : result.filePaths[0];
+  }
   if (key === "startup") {
     if (value !== undefined && app.isPackaged)
       app.setLoginItemSettings({ openAtLogin: value === true });
@@ -150,7 +357,11 @@ ipcMain.handle("request", async (e, key, value) => {
     key === "media" &&
     /^[a-f0-9]{32}\.(png|jpg|jpeg|gif|webp|mp4|webm)$/i.test(value)
       ? ["GET", "/media/" + value]
-      : routes[key];
+      : key === "removeApp"
+        ? ["DELETE", "/apps/" + value]
+        : key === "openApp"
+          ? ["POST", "/action/open"]
+          : routes[key];
   const headers = { "X-Token": credentials.token };
   let body;
   if (key === "upload") {
@@ -159,6 +370,21 @@ ipcMain.handle("request", async (e, key, value) => {
   } else if (["save", "add"].includes(key)) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(value);
+  } else if (key === "openApp") {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify({ app: value });
+  } else if (key === "steamLaunch") {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify({ appid: value });
+  } else if (key === "openLink") {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify({ target: value });
+  } else if (key === "obsAction") {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(value);
+  } else if (key === "mediaAction") {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify({ action: value });
   }
   const response = await fetch("http://127.0.0.1:" + credentials.port + route, {
     method,
@@ -166,7 +392,11 @@ ipcMain.handle("request", async (e, key, value) => {
     body,
     redirect: "error",
     signal: AbortSignal.timeout(
-      key === "upload" || key === "media" ? 60000 : 8000,
+      key === "upload" || key === "media"
+        ? 60000
+        : key === "obs" || key === "obsAction"
+          ? 15000
+          : 8000,
     ),
   });
   if (!response.ok) {
@@ -208,11 +438,13 @@ function loadCredentials() {
 }
 app.whenReady().then(async () => {
   loadCredentials();
+  const preferences = readPreferences();
   win = new BrowserWindow({
     width: 1220,
     height: 820,
     minWidth: 930,
     minHeight: 620,
+    show: false,
     backgroundColor: "#081322",
     autoHideMenuBar: true,
     webPreferences: {
@@ -224,7 +456,16 @@ app.whenReady().then(async () => {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.on("close", (e) => {
+    if (app.isQuitting) return;
+    if (readPreferences().closeToTray) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
   await win.loadFile(path.join(__dirname, "../dist/index.html"));
+  if (!preferences.startMinimized) win.show();
+  createTray();
   connect();
 });
 app.on("window-all-closed", () => app.quit());

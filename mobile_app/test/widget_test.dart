@@ -24,7 +24,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const ValueKey('settings-filter')),
-      'Conexión y sistema',
+      'Conexión y PC',
     );
     await tester.pump();
     expect(find.text('Dirección del PC'), findsOneWidget);
