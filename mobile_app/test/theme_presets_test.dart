@@ -12,7 +12,13 @@ void main() {
     final theme = ThemePresets.buildTheme(settings);
 
     expect(theme.scaffoldBackgroundColor, const Color(0xFF000000));
-    expect(theme.cardTheme.color, isNot(const Color(0xFF000000)));
+    expect(
+      theme.cardTheme.color,
+      Color.alphaBlend(
+        const Color(0xFF9B5DE5).withValues(alpha: 0.26),
+        const Color(0xFF1E293B),
+      ),
+    );
   });
 
   test(
@@ -30,14 +36,11 @@ void main() {
         WidgetState.selected,
       });
       final expectedBackground = Color.alphaBlend(
-        const Color(0xFF00F5D4).withValues(alpha: 0.055),
-        Color.alphaBlend(
-          const Color(0xFFFF0055).withValues(alpha: 0.065),
-          const Color(0xFF0F172A),
-        ),
+        const Color(0xFF00F5D4).withValues(alpha: 0.16),
+        const Color(0xFF0F172A),
       );
       final expectedCard = Color.alphaBlend(
-        const Color(0xFF00F5D4).withValues(alpha: 0.13),
+        const Color(0xFF00F5D4).withValues(alpha: 0.26),
         const Color(0xFF1E293B),
       );
 
@@ -47,13 +50,18 @@ void main() {
       final cardShape = theme.cardTheme.shape! as RoundedRectangleBorder;
       expect(
         cardShape.side.color,
-        const Color(0xFF9B5DE5).withValues(alpha: 0.32),
+        const Color(0xFF9B5DE5).withValues(alpha: 0.72),
       );
       expect(theme.navigationBarTheme.indicatorColor, isNotNull);
-      expect(selectedIcon?.color, const Color(0xFFFF0055));
+      expect(selectedIcon?.color, const Color(0xFFF1F5F9));
+      expect(theme.colorScheme.primary, const Color(0xFFFF0055));
+      expect(theme.colorScheme.secondary, const Color(0xFF00F5D4));
+      final focusedBorder =
+          theme.inputDecorationTheme.focusedBorder! as OutlineInputBorder;
+      expect(focusedBorder.borderSide.color, const Color(0xFF9B5DE5));
       expect(
-        theme.inputDecorationTheme.focusedBorder,
-        isA<OutlineInputBorder>(),
+        theme.filledButtonTheme.style!.backgroundColor!.resolve({}),
+        const Color(0xFFFF0055),
       );
     },
   );
@@ -76,12 +84,12 @@ void main() {
     expect(pastelTheme.colorScheme.onPrimary, Colors.black);
   });
 
-  test('provides neon, pastel, and minimal preset palettes', () {
+  test('provides distinct neon, pastel, and minimal preset palettes', () {
     expect(
       ThemePresets.palettes
           .where((palette) => palette.category == PaletteCategory.neon)
           .length,
-      2,
+      3,
     );
     expect(
       ThemePresets.palettes
@@ -96,10 +104,13 @@ void main() {
       2,
     );
     expect(
-      ThemePresets.palettes.every(
-        (palette) => palette.colors.length >= 2 && palette.colors.length <= 3,
-      ),
+      ThemePresets.palettes.every((palette) => palette.colors.length == 3),
       isTrue,
+    );
+    expect(ThemePresets.neonPickerColors, contains(const Color(0xFFB6FF00)));
+    expect(
+      ThemePresets.neonPickerColors,
+      isNot(ThemePresets.pastelPickerColors),
     );
   });
 }

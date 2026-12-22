@@ -126,7 +126,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 letterSpacing: 1.1,
                 fontWeight: FontWeight.w700,
-                color: Theme.of(context).colorScheme.secondary,
+                color: ThemePresets.visibleAccent(
+                  Theme.of(context).colorScheme.primary,
+                  Theme.of(context).colorScheme.onSurface,
+                ),
               ),
             ),
             const SizedBox(height: 8),
@@ -172,9 +175,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         return palette.name;
       }
     }
-    return _settings.theme.preset == 'custom'
-        ? 'Personalizado'
-        : _settings.theme.preset;
+    return switch (_settings.theme.preset) {
+      'neon' => 'Neón',
+      'pastel' => 'Pastel',
+      'minimal' || 'simple' => 'Minimal',
+      _ => 'Personalizado',
+    };
   }
 
   String _colorHex(Color color) =>
@@ -643,23 +649,37 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
       Color(int.parse(value.substring(1), radix: 16) | 0xFF000000);
 
   String _colorLabel(int index) => switch (index) {
-    0 => 'Primario',
-    1 => 'Secundario',
-    _ => 'Acento',
+    0 => 'Botones',
+    1 => 'Fondo y contenedores',
+    _ => 'Bordes y sidebar',
+  };
+
+  String _colorShortLabel(int index) => switch (index) {
+    0 => 'Botones',
+    1 => 'Fondo + tarjetas',
+    _ => 'Bordes + sidebar',
   };
 
   Future<void> _openColorPicker(int index) async {
+    final currentColors = List<String>.of(_settings.theme.colors);
+    final initialColor = _parseColor(
+      currentColors[index < currentColors.length ? index : 0],
+    );
     final color = await showDialog<Color>(
       context: context,
       builder: (context) => _ColorSpectrumDialog(
-        initialColor: _parseColor(_settings.theme.colors[index]),
+        initialColor: initialColor,
         title: _colorLabel(index),
+        category: _category,
       ),
     );
     if (color == null) return;
-    final colors = List<String>.of(_settings.theme.colors);
+    final colors = List<String>.of(currentColors);
+    while (colors.length <= index) {
+      colors.add(currentColors.first);
+    }
     colors[index] = _colorHex(color);
-    _updateTheme(_settings.theme.copyWith(preset: 'custom', colors: colors));
+    _updateTheme(_settings.theme.copyWith(colors: colors));
   }
 
   @override
@@ -669,6 +689,18 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
         .where((palette) => palette.category == _category)
         .toList();
     final colors = _settings.theme.colors.map(_parseColor).toList();
+    final buttonColor = colors.first;
+    final pageColor = colors[1];
+    final borderColor = colors.length > 2 ? colors[2] : colors.first;
+    final previewBackground = Color.alphaBlend(
+      pageColor.withValues(alpha: 0.26),
+      const Color(0xFF1E293B),
+    );
+    final hasEditedColors = visiblePalettes.every(
+      (palette) =>
+          palette.colors.map(_colorHex).join(',') !=
+          _settings.theme.colors.join(','),
+    );
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
       child: Column(
@@ -690,11 +722,11 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
-                  colors.first.withValues(alpha: 0.2),
-                  Theme.of(context).colorScheme.surfaceContainerHighest,
+                  previewBackground,
+                  Theme.of(context).scaffoldBackgroundColor,
                 ],
               ),
-              border: Border.all(color: colors.first.withValues(alpha: 0.55)),
+              border: Border.all(color: borderColor.withValues(alpha: 0.8)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -702,9 +734,9 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
                 Row(
                   children: [
                     CircleAvatar(
-                      backgroundColor: colors.first,
+                      backgroundColor: buttonColor,
                       foregroundColor: ThemePresets.contrastTextColor(
-                        colors.first,
+                        buttonColor,
                       ),
                       child: const Icon(Icons.computer),
                     ),
@@ -721,53 +753,72 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
                         ],
                       ),
                     ),
-                    Icon(Icons.auto_awesome, color: colors.last),
+                    Icon(Icons.auto_awesome, color: borderColor),
                   ],
                 ),
                 const SizedBox(height: 16),
-                Row(
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    for (var index = 0; index < colors.length; index++)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 10),
+                    for (var index = 0; index < 3; index++)
+                      SizedBox(
+                        width: 84,
                         child: InkWell(
                           key: ValueKey('theme-color-spot-$index'),
-                          borderRadius: BorderRadius.circular(32),
+                          borderRadius: BorderRadius.circular(16),
                           onTap: () => _openColorPicker(index),
                           child: Tooltip(
                             message: '${_colorLabel(index)} · HEX',
-                            child: Container(
-                              width: 42,
-                              height: 42,
-                              decoration: BoxDecoration(
-                                color: colors[index],
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurface,
-                                  width: 2,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    color: index < colors.length
+                                        ? colors[index]
+                                        : colors.first,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurface,
+                                      width: 2,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    Icons.edit,
+                                    size: 16,
+                                    color: ThemePresets.contrastTextColor(
+                                      index < colors.length
+                                          ? colors[index]
+                                          : colors.first,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                              child: Icon(
-                                Icons.edit,
-                                size: 16,
-                                color: ThemePresets.contrastTextColor(
-                                  colors[index],
+                                const SizedBox(height: 5),
+                                Text(
+                                  _colorShortLabel(index),
+                                  textAlign: TextAlign.center,
+                                  maxLines: 2,
+                                  style: Theme.of(context).textTheme.labelSmall,
                                 ),
-                              ),
+                              ],
                             ),
                           ),
                         ),
                       ),
-                    const Spacer(),
                     FilledButton(
                       key: const ValueKey('theme-preview-button'),
                       onPressed: () {},
                       style: FilledButton.styleFrom(
-                        backgroundColor: colors[1],
+                        backgroundColor: buttonColor,
                         foregroundColor: ThemePresets.contrastTextColor(
-                          colors[1],
+                          buttonColor,
                         ),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
@@ -807,6 +858,27 @@ class _ThemeEditorSheetState extends State<_ThemeEditorSheet> {
                 ),
             ],
           ),
+          if (hasEditedColors && _category != PaletteCategory.custom) ...[
+            const SizedBox(height: 8),
+            Chip(
+              key: const ValueKey('edited-palette-label'),
+              avatar: Icon(
+                Icons.tune,
+                size: 16,
+                color: ThemePresets.visibleAccent(
+                  Theme.of(context).colorScheme.primary,
+                  Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
+              label: Text(
+                '${_category == PaletteCategory.neon
+                    ? 'Neón'
+                    : _category == PaletteCategory.pastel
+                    ? 'Pastel'
+                    : 'Minimal'} · colores ajustados',
+              ),
+            ),
+          ],
           if (visiblePalettes.isNotEmpty) ...[
             const SizedBox(height: 8),
             Wrap(
@@ -985,10 +1057,15 @@ class _BackgroundEditorSheetState extends State<_BackgroundEditorSheet> {
 }
 
 class _ColorSpectrumDialog extends StatefulWidget {
-  const _ColorSpectrumDialog({required this.initialColor, required this.title});
+  const _ColorSpectrumDialog({
+    required this.initialColor,
+    required this.title,
+    required this.category,
+  });
 
   final Color initialColor;
   final String title;
+  final PaletteCategory category;
 
   @override
   State<_ColorSpectrumDialog> createState() => _ColorSpectrumDialogState();
@@ -1014,7 +1091,23 @@ class _ColorSpectrumDialogState extends State<_ColorSpectrumDialog> {
   String _colorHex(Color color) =>
       '#${color.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
 
+  String get _paletteLabel => switch (widget.category) {
+    PaletteCategory.neon => 'Paleta Neón',
+    PaletteCategory.pastel => 'Paleta Pastel',
+    PaletteCategory.minimal => 'Paleta Minimal',
+    PaletteCategory.custom => 'Colores sugeridos',
+  };
+
   void _updateFromPicker(Color color) {
+    setState(() => _selectedColor = color);
+    final hex = _colorHex(color);
+    _hexController.value = TextEditingValue(
+      text: hex,
+      selection: TextSelection.collapsed(offset: hex.length),
+    );
+  }
+
+  void _selectSwatch(Color color) {
     setState(() => _selectedColor = color);
     final hex = _colorHex(color);
     _hexController.value = TextEditingValue(
@@ -1025,16 +1118,52 @@ class _ColorSpectrumDialogState extends State<_ColorSpectrumDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final swatches = ThemePresets.pickerColors(widget.category);
     return AlertDialog(
       key: const ValueKey('color-picker-dialog'),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      title: Text('Color ${widget.title.toLowerCase()}'),
+      title: Text('Elige el color para ${widget.title.toLowerCase()}'),
       content: SizedBox(
         width: 340,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _paletteLabel,
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  for (var index = 0; index < swatches.length; index++)
+                    InkWell(
+                      key: ValueKey('color-palette-swatch-$index'),
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () => _selectSwatch(swatches[index]),
+                      child: Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: swatches[index],
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: _selectedColor == swatches[index]
+                                ? Theme.of(context).colorScheme.onSurface
+                                : Theme.of(context).colorScheme.outline,
+                            width: _selectedColor == swatches[index] ? 3 : 1,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
               ColorPicker(
                 pickerColor: _selectedColor,
                 pickerHsvColor: HSVColor.fromColor(_selectedColor),

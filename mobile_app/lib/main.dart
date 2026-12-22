@@ -554,7 +554,11 @@ class _ControlPageState extends State<ControlPage> {
                             ),
                         ],
                       ),
-                      const VerticalDivider(width: 1),
+                      VerticalDivider(
+                        width: 1,
+                        color: Theme.of(context).colorScheme.tertiary
+                            .withValues(alpha: 0.72),
+                      ),
                       Expanded(
                         child: IndexedStack(
                           index: selectedIndex,

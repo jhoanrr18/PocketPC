@@ -149,7 +149,7 @@ class _EnergyScreenState extends State<EnergyScreen> {
       _EnergyAction(
         label: 'Suspender',
         icon: Icons.bedtime_outlined,
-        color: theme.colorScheme.tertiary,
+        color: const Color(0xFF60A5FA),
         onPressed: () => _runAction('sleep'),
       ),
       _EnergyAction(

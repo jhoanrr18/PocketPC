@@ -67,6 +67,9 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('setting-theme')));
     await tester.pumpAndSettle();
+    expect(find.byTooltip('Botones · HEX'), findsOneWidget);
+    expect(find.byTooltip('Fondo y contenedores · HEX'), findsOneWidget);
+    expect(find.byTooltip('Bordes y sidebar · HEX'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('theme-color-spot-0')));
     await tester.pumpAndSettle();
 
@@ -80,6 +83,78 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(changedSettings?.theme.colors.first, '#FF0055');
+    expect(changedSettings?.theme.preset, 'neon');
+    expect(find.byKey(const ValueKey('edited-palette-label')), findsOneWidget);
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Neón'))
+          .selected,
+      isTrue,
+    );
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Personalizado'))
+          .selected,
+      isFalse,
+    );
+  });
+
+  testWidgets('keeps pastel selected when its colors are edited', (
+    tester,
+  ) async {
+    AppSettings? changedSettings;
+    await tester.pumpWidget(
+      _settingsHarness(onChanged: (settings) => changedSettings = settings),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('setting-theme')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pastel'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Aurora'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('theme-color-spot-1')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('color-hex-input')),
+      '#E8B4FF',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('color-picker-apply')));
+    await tester.pumpAndSettle();
+
+    expect(changedSettings?.theme.preset, 'pastel');
+    expect(changedSettings?.theme.colors[1], '#E8B4FF');
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Pastel'))
+          .selected,
+      isTrue,
+    );
+    expect(find.byKey(const ValueKey('edited-palette-label')), findsOneWidget);
+  });
+
+  testWidgets('shows neon swatches and applies a neon color in place', (
+    tester,
+  ) async {
+    AppSettings? changedSettings;
+    await tester.pumpWidget(
+      _settingsHarness(onChanged: (settings) => changedSettings = settings),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('setting-theme')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('theme-color-spot-0')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Paleta Neón'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('color-palette-swatch-2')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('color-picker-apply')));
+    await tester.pumpAndSettle();
+
+    expect(changedSettings?.theme.colors.first, '#B6FF00');
+    expect(changedSettings?.theme.preset, 'neon');
   });
 
   testWidgets('updates accessibility toggles immediately', (tester) async {
