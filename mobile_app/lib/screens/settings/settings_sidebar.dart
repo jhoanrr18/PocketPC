@@ -140,7 +140,7 @@ class _SidebarItem extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 4),
       child: Material(
         color: selected
-            ? scheme.primary.withValues(alpha: 0.16)
+            ? scheme.secondary.withValues(alpha: 0.16)
             : Colors.transparent,
         borderRadius: BorderRadius.circular(14),
         child: ListTile(
@@ -149,13 +149,16 @@ class _SidebarItem extends StatelessWidget {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
           ),
-          leading: Icon(section.icon, color: selected ? scheme.primary : null),
+          leading: Icon(
+            section.icon,
+            color: selected ? scheme.secondary : null,
+          ),
           title: Text(
             section.title,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: selected ? scheme.primary : null,
+              color: selected ? scheme.secondary : null,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
             ),
           ),
@@ -167,7 +170,7 @@ class _SidebarItem extends StatelessWidget {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                color: selected ? scheme.secondary : scheme.onSurfaceVariant,
               ),
             ),
           ),

@@ -83,6 +83,39 @@ void main() {
     tester.view.resetDevicePixelRatio();
   });
 
+  testWidgets('uses color two for the active sidebar and shows status labels', (
+    tester,
+  ) async {
+    final addressController = TextEditingController();
+    final tokenController = TextEditingController();
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: _settingsScreen(addressController, tokenController),
+        ),
+      ),
+    );
+
+    final tileFinder = find.byKey(const ValueKey('settings-sidebar-styles'));
+    final tileContext = tester.element(tileFinder);
+    final activeMaterialFinder = find
+        .ancestor(of: tileFinder, matching: find.byType(Material))
+        .first;
+    final activeMaterial = tester.widget<Material>(activeMaterialFinder);
+    final secondary = Theme.of(tileContext).colorScheme.secondary;
+    expect(activeMaterial.color, secondary.withValues(alpha: 0.16));
+    expect(find.text('Activado'), findsWidgets);
+    expect(find.text('Desactivado'), findsWidgets);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    addressController.dispose();
+    tokenController.dispose();
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+  });
+
   testWidgets('reorders visible pages in the desktop design panel', (
     tester,
   ) async {

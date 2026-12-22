@@ -27,6 +27,18 @@ class TokenAuthTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("cpu", response.json())
 
+    def test_system_ping_requires_token(self):
+        response = self.client.get("/system/ping")
+        self.assertEqual(response.status_code, 401)
+
+    def test_system_ping_accepts_token(self):
+        response = self.client.get(
+            "/system/ping",
+            headers={"X-Token": SETTINGS["token"]},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"pong": True})
+
     def test_cors_allows_private_flutter_web_origin(self):
         response = self.client.options(
             "/stats",

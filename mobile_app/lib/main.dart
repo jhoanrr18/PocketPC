@@ -83,6 +83,10 @@ class _ControlPageState extends State<ControlPage> {
   final _biometricAuth = BiometricAuthService();
   WebSocketChannel? _channel;
   Stream<Map<String, dynamic>>? _statsStream;
+  Timer? _pingTimer;
+  int? _pingMilliseconds;
+  String? _pingError;
+  bool _pingProbeRunning = false;
   String _status = 'Desconectado';
   bool _connecting = false;
   String _selectedPage = 'dashboard';
@@ -347,6 +351,9 @@ class _ControlPageState extends State<ControlPage> {
     );
     final api = ApiService(baseUri: server, token: token);
 
+    _pingTimer?.cancel();
+    _pingMilliseconds = null;
+    _pingError = null;
     await _channel?.sink.close();
     final channel = connectWebSocket(
       server.replace(
@@ -369,6 +376,7 @@ class _ControlPageState extends State<ControlPage> {
           _connecting = false;
           _status = 'Conectado';
         });
+        _startPingMonitor(api, channel);
       }
       if (mounted && identical(_channel, channel)) {
         try {
@@ -403,6 +411,9 @@ class _ControlPageState extends State<ControlPage> {
   }
 
   Future<void> _forgetPc() async {
+    _pingTimer?.cancel();
+    _pingMilliseconds = null;
+    _pingError = null;
     await _channel?.sink.close();
     await _storage.clearConnection();
     _addressController.clear();
@@ -434,6 +445,9 @@ class _ControlPageState extends State<ControlPage> {
             AppSettings.fromJson(Map<String, dynamic>.from(settings)),
           ),
         );
+      } else {
+        message['ping_ms'] = _pingMilliseconds;
+        if (_pingError != null) message['ping_error'] = _pingError;
       }
       return message;
     });
@@ -445,6 +459,7 @@ class _ControlPageState extends State<ControlPage> {
       >.fromHandlers(
         handleError: (error, stackTrace, sink) {
           if (mounted && identical(_channel, channel)) {
+            _pingTimer?.cancel();
             setState(() {
               _connecting = false;
               _status = 'Error de conexión';
@@ -454,6 +469,7 @@ class _ControlPageState extends State<ControlPage> {
         },
         handleDone: (sink) {
           if (mounted && identical(_channel, channel)) {
+            _pingTimer?.cancel();
             setState(() {
               _connecting = false;
               _status = 'Desconectado';
@@ -465,6 +481,36 @@ class _ControlPageState extends State<ControlPage> {
     );
   }
 
+  void _startPingMonitor(ApiService api, WebSocketChannel channel) {
+    _pingTimer?.cancel();
+    unawaited(_probePing(api, channel));
+    _pingTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_probePing(api, channel)),
+    );
+  }
+
+  Future<void> _probePing(ApiService api, WebSocketChannel channel) async {
+    if (_pingProbeRunning || !mounted || !identical(_channel, channel)) return;
+    _pingProbeRunning = true;
+    try {
+      final pingMilliseconds = await api.measurePing();
+      if (!mounted || !identical(_channel, channel)) return;
+      _pingMilliseconds = pingMilliseconds;
+      _pingError = null;
+    } on ApiException catch (error) {
+      if (!mounted || !identical(_channel, channel)) return;
+      _pingMilliseconds = null;
+      _pingError = error.message;
+    } on FormatException catch (error) {
+      if (!mounted || !identical(_channel, channel)) return;
+      _pingMilliseconds = null;
+      _pingError = error.message;
+    } finally {
+      _pingProbeRunning = false;
+    }
+  }
+
   void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -474,6 +520,7 @@ class _ControlPageState extends State<ControlPage> {
 
   @override
   void dispose() {
+    _pingTimer?.cancel();
     _addressController.dispose();
     _tokenController.dispose();
     _channel?.sink.close();

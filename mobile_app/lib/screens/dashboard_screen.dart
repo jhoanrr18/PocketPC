@@ -119,7 +119,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   _MetricCard(
                     title: 'Ping',
                     icon: Icons.network_ping,
-                    details: '${stats['ping_ms'] ?? '--'} ms',
+                    details: stats['ping_ms'] is num
+                        ? '${stats['ping_ms']} ms'
+                        : stats['ping_error']?.toString() ?? 'Midiendo...',
                   ),
               ];
               return Column(

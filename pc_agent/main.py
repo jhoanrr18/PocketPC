@@ -699,6 +699,11 @@ def get_system_network():
         ) from error
 
 
+@app.get("/system/ping", dependencies=[Depends(require_token)])
+def ping_system():
+    return {"pong": True}
+
+
 @app.get("/system/pairing-qr", dependencies=[Depends(require_token)])
 def get_pairing_qr():
     network = _system_network_status()

@@ -152,10 +152,15 @@ class ApiService {
   Future<int> measurePing() async {
     final stopwatch = Stopwatch()..start();
     final response = await _request(
-      () => http.get(baseUri.replace(path: '/stats'), headers: _headers),
+      () => http.get(baseUri.replace(path: '/system/ping'), headers: _headers),
     );
-    _decodeResponse(response);
     stopwatch.stop();
+    final data = _decodeResponse(response);
+    if (data is! Map || data['pong'] != true) {
+      throw const FormatException(
+        'El PC devolvió una respuesta de ping no válida.',
+      );
+    }
     return stopwatch.elapsedMilliseconds;
   }
 

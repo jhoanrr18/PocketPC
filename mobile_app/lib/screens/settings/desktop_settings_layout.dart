@@ -58,9 +58,6 @@ class _DesktopSettingsLayoutState extends State<DesktopSettingsLayout> {
   SettingsSectionId _selected = SettingsSectionId.styles;
 
   Map<SettingsSectionId, String> get _statuses {
-    final visiblePages = widget.settings.pages
-        .where((page) => page != 'settings')
-        .length;
     final dashboardWidgets = widget.settings.widgets;
     final enabledWidgets = [
       dashboardWidgets.showCpu,
@@ -69,16 +66,28 @@ class _DesktopSettingsLayoutState extends State<DesktopSettingsLayout> {
       dashboardWidgets.showDisk,
       dashboardWidgets.showPing,
     ].where((enabled) => enabled).length;
+    final accessibility = widget.settings.accessibility;
+    final deviceOptionsEnabled =
+        widget.settings.theme.oledMode ||
+        accessibility.highContrast ||
+        accessibility.reduceMotion ||
+        accessibility.haptics ||
+        accessibility.textScale != 1.0;
+    final connected = widget.status == 'Conectado';
     return {
-      SettingsSectionId.pages: '$visiblePages visibles',
-      SettingsSectionId.styles: widget.settings.theme.preset,
-      SettingsSectionId.widgets: '$enabledWidgets de 5',
-      SettingsSectionId.connections: widget.status,
+      SettingsSectionId.pages: widget.settings.pages.length > 1
+          ? 'Activado'
+          : 'Desactivado',
+      SettingsSectionId.styles: 'Activado',
+      SettingsSectionId.widgets: enabledWidgets > 0
+          ? 'Activado'
+          : 'Desactivado',
+      SettingsSectionId.connections: connected ? 'Activado' : 'Desactivado',
       SettingsSectionId.integrations: 'Pendiente',
-      SettingsSectionId.device: widget.settings.theme.oledMode
-          ? 'OLED activo'
-          : 'Accesibilidad',
-      SettingsSectionId.system: widget.status,
+      SettingsSectionId.device: deviceOptionsEnabled
+          ? 'Activado'
+          : 'Desactivado',
+      SettingsSectionId.system: connected ? 'Activado' : 'Desactivado',
     };
   }
 

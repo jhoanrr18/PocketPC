@@ -60,4 +60,42 @@ void main() {
     expect(find.text('CPU'), findsNothing);
     expect(find.text('RAM'), findsNothing);
   });
+
+  testWidgets('renders measured round-trip ping in the dashboard', (
+    tester,
+  ) async {
+    final controller = StreamController<Map<String, dynamic>>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DashboardScreen(stream: controller.stream, status: 'Conectado'),
+        ),
+      ),
+    );
+
+    controller.add({..._stats(12, 35), 'ping_ms': 24});
+    await tester.pump();
+
+    expect(find.text('24 ms'), findsOneWidget);
+    await controller.close();
+  });
+
+  testWidgets('shows a useful state when ping is not yet available', (
+    tester,
+  ) async {
+    final controller = StreamController<Map<String, dynamic>>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DashboardScreen(stream: controller.stream, status: 'Conectado'),
+        ),
+      ),
+    );
+
+    controller.add({..._stats(12, 35), 'ping_error': 'Error de red'});
+    await tester.pump();
+
+    expect(find.text('Error de red'), findsOneWidget);
+    await controller.close();
+  });
 }
