@@ -7,6 +7,9 @@ venv/
 env/
 .env
 *.log
+logs/
+desktop_app/logs/
+/.cache/
 pc_agent/config.json
 pc_agent/apps.json
 pc_agent/settings.json

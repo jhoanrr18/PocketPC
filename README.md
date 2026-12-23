@@ -18,7 +18,7 @@ También puedes entrar siempre a la [página del Release más reciente](https://
 Desde la raíz del proyecto en PowerShell, ejecuta:
 
 ```powershell
-.\compilar_pc.ps1
+.\scripts\compilar_pc.ps1
 ```
 
 El script:

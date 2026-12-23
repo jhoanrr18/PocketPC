@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $agentDir = Join-Path $root 'pc_agent'
 $desktopDir = Join-Path $root 'desktop_app'
 $releaseDir = Join-Path $root 'release'
