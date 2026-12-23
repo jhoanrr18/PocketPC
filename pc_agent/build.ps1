@@ -18,18 +18,30 @@ try {
     }
 
     New-Item -ItemType Directory -Force .\build\spec | Out-Null
-    & $buildPython -m PyInstaller `
-        --noconfirm `
-        --clean `
-        --onefile `
-        --console `
-        --hidden-import pystray._win32 `
-        --hidden-import uvicorn.protocols.websockets.websockets_impl `
-        --name PocketPCAgent `
-        --distpath $OutputDirectory `
-        --workpath .\build\work `
-        --specpath .\build\spec `
-        .\main.py
+    $iconPath = Join-Path $agentDirectory 'icon.ico'
+    $logoPath = Join-Path $agentDirectory 'logo.png'
+    $pyInstallerArgs = @(
+        '-m', 'PyInstaller',
+        '--noconfirm',
+        '--clean',
+        '--onefile',
+        '--console',
+        '--hidden-import', 'pystray._win32',
+        '--hidden-import', 'uvicorn.protocols.websockets.websockets_impl',
+        '--name', 'PocketPCAgent',
+        '--distpath', $OutputDirectory,
+        '--workpath', '.\build\work',
+        '--specpath', '.\build\spec'
+    )
+    if (Test-Path $iconPath) {
+        $pyInstallerArgs += @('--icon', $iconPath)
+    }
+    if (Test-Path $logoPath) {
+        $pyInstallerArgs += @('--add-data', "$logoPath;.")
+    }
+    $pyInstallerArgs += '.\main.py'
+
+    & $buildPython @pyInstallerArgs
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller terminó con código $LASTEXITCODE."
     }

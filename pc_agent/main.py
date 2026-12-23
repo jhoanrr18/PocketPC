@@ -2579,7 +2579,25 @@ async def run_obs_action(request: ObsActionRequest):
     return {"message": "Acción enviada a OBS."}
 
 
+def _resource_directory():
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return Path(meipass)
+    return Path(__file__).resolve().parent
+
+
 def _create_tray_image():
+    for candidate in (
+        _resource_directory() / "logo.png",
+        Path(__file__).resolve().parent / "logo.png",
+        Path(__file__).resolve().parent.parent / "assets" / "logo.png",
+    ):
+        if candidate.is_file():
+            try:
+                with Image.open(candidate) as logo:
+                    return logo.convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+            except OSError:
+                continue
     image = Image.new("RGBA", (64, 64), (15, 23, 42, 255))
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle(

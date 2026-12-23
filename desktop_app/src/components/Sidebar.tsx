@@ -16,6 +16,7 @@ import {
   SlidersHorizontal,
   Search,
 } from "lucide-react";
+import logoUrl from "../assets/logo.png";
 export const items = [
   ["DISEÑO", "Páginas", PanelsTopLeft],
   ["DISEÑO", "Atajos", Zap],
@@ -49,6 +50,13 @@ export function Sidebar({
   );
   return (
     <aside>
+      <div className="sidebar-brand">
+        <img src={logoUrl} alt="Pocket PC" />
+        <div>
+          <strong>Pocket PC</strong>
+          <small>Centro de control</small>
+        </div>
+      </div>
       <label className="search">
         <Search size={17} />
         <input

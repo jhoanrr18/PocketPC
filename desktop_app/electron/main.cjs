@@ -12,7 +12,37 @@ const {
 const path = require("node:path");
 const fs = require("node:fs");
 const WebSocket = require("ws");
-let win, socket, retry, credentials, agent, tray;
+let win, socket, retry, credentials, agent, agentLaunchPromise, tray;
+const APP_ICON_PATH = path.join(__dirname, "icon.png");
+function appIcon() {
+  if (fs.existsSync(APP_ICON_PATH)) {
+    const img = nativeImage.createFromPath(APP_ICON_PATH);
+    if (!img.isEmpty()) return img;
+  }
+  return undefined;
+}
+function bundledAgentPath() {
+  return path.join(process.resourcesPath, "PocketPCAgent.exe");
+}
+function hasBundledAgent() {
+  return app.isPackaged && fs.existsSync(bundledAgentPath());
+}
+async function pingCredentials(creds) {
+  if (!creds) return false;
+  try {
+    const pong = await fetch(
+      "http://127.0.0.1:" + creds.port + "/system/ping",
+      {
+        headers: { "X-Token": creds.token },
+        redirect: "error",
+        signal: AbortSignal.timeout(1000),
+      },
+    );
+    return pong.ok;
+  } catch {
+    return false;
+  }
+}
 function agentDirectory() {
   return path.join(app.getPath("userData"), "agent");
 }
@@ -52,6 +82,8 @@ function activeConfigPath() {
   return null;
 }
 function trayIcon() {
+  const icon = appIcon();
+  if (icon) return icon.resize({ width: 16, height: 16 });
   const size = 16;
   const buffer = Buffer.alloc(size * size * 4);
   const center = (size - 1) / 2;
@@ -104,59 +136,92 @@ function restartAgentWithPrevious(previous) {
   }).catch(() => {});
 }
 async function launchAgent() {
-  const dir = agentDirectory();
-  const file = path.join(dir, "config.json");
-  if (!agent) {
-    fs.mkdirSync(dir, { recursive: true });
+  if (agentLaunchPromise) return agentLaunchPromise;
+  agentLaunchPromise = (async () => {
+    const dir = agentDirectory();
+    const file = path.join(dir, "config.json");
+    const src = bundledAgentPath();
     const exe = path.join(dir, "PocketPCAgent.exe");
-    try {
-      fs.copyFileSync(
-        path.join(process.resourcesPath, "PocketPCAgent.exe"),
-        exe,
-      );
-    } catch {
-      throw Error(
-        "No se pudo preparar el agente incluido. Si ya está abierto, selecciona su config.json o pulsa Reintentar.",
-      );
+
+    // If an agent is already answering at the configured path, reuse it immediately.
+    if (fs.existsSync(file)) {
+      try {
+        const local = config(file);
+        if (await pingCredentials(local)) {
+          credentials = local;
+          fs.writeFileSync(path.join(app.getPath("userData"), "agent-path"), file);
+          connect();
+          return true;
+        }
+      } catch {}
     }
-    agent = require("node:child_process").spawn(exe, [], {
-      cwd: dir,
-      windowsHide: true,
-      detached: true,
-      stdio: "ignore",
-    });
-    agent.once("exit", () => {
-      agent = undefined;
-    });
-    agent.once("error", () => {
-      agent = undefined;
-    });
-    agent.unref();
+
+    if (!agent) {
+      fs.mkdirSync(dir, { recursive: true });
+      let needsCopy = !fs.existsSync(exe);
+      if (!needsCopy) {
+        try {
+          const srcStat = fs.statSync(src);
+          const dstStat = fs.statSync(exe);
+          needsCopy = srcStat.size !== dstStat.size || srcStat.mtimeMs > dstStat.mtimeMs;
+        } catch {
+          needsCopy = true;
+        }
+      }
+      if (needsCopy) {
+        try {
+          fs.copyFileSync(src, exe);
+        } catch {
+          if (!fs.existsSync(exe)) {
+            throw Error(
+              "No se pudo preparar el agente incluido. Si ya está abierto, selecciona su config.json o pulsa Reintentar.",
+            );
+          }
+        }
+      }
+      agent = require("node:child_process").spawn(exe, [], {
+        cwd: dir,
+        windowsHide: true,
+        detached: true,
+        stdio: "ignore",
+      });
+      agent.once("exit", () => {
+        agent = undefined;
+      });
+      agent.once("error", () => {
+        agent = undefined;
+      });
+      agent.unref();
+    }
+    for (let i = 0; i < 80; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      if (!fs.existsSync(file)) {
+        if (!agent) break;
+        continue;
+      }
+      try {
+        const local = config(file);
+        if (!(await pingCredentials(local))) {
+          if (!agent) break;
+          continue;
+        }
+        credentials = local;
+        fs.writeFileSync(path.join(app.getPath("userData"), "agent-path"), file);
+        connect();
+        return true;
+      } catch {
+        if (!agent) break;
+      }
+    }
+    throw Error(
+      "No se pudo iniciar el agente. Si ya está abierto, selecciona su config.json.",
+    );
+  })();
+  try {
+    return await agentLaunchPromise;
+  } finally {
+    agentLaunchPromise = undefined;
   }
-  for (let i = 0; i < 80; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    if (!agent) break;
-    if (!fs.existsSync(file)) continue;
-    try {
-      const local = config(file);
-      const pong = await fetch(
-        "http://127.0.0.1:" + local.port + "/system/ping",
-        {
-          headers: { "X-Token": local.token },
-          redirect: "error",
-          signal: AbortSignal.timeout(1000),
-        },
-      );
-      if (!pong.ok) continue;
-      credentials = local;
-      fs.writeFileSync(path.join(app.getPath("userData"), "agent-path"), file);
-      connect();
-      return true;
-    } catch {}
-  }
-  throw Error(
-    "No se pudo iniciar el agente. Si ya está abierto, selecciona su config.json.",
-  );
 }
 function config(file) {
   const { token, port = 8000 } = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -225,11 +290,7 @@ const routes = {
 ipcMain.handle("request", async (e, key, value) => {
   if (e.senderFrame !== win.webContents.mainFrame)
     throw Error("Origen desconocido");
-  if (key === "bundled")
-    return (
-      app.isPackaged &&
-      fs.existsSync(path.join(process.resourcesPath, "PocketPCAgent.exe"))
-    );
+  if (key === "bundled") return hasBundledAgent();
   if (key === "launch" && app.isPackaged) return launchAgent();
   if (key === "retry") {
     loadCredentials();
@@ -436,36 +497,52 @@ function loadCredentials() {
     }
   }
 }
-app.whenReady().then(async () => {
-  loadCredentials();
-  const preferences = readPreferences();
-  win = new BrowserWindow({
-    width: 1220,
-    height: 820,
-    minWidth: 930,
-    minHeight: 620,
-    show: false,
-    backgroundColor: "#081322",
-    autoHideMenuBar: true,
-    webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  win.webContents.on("will-navigate", (e) => e.preventDefault());
-  win.on("close", (e) => {
-    if (app.isQuitting) return;
-    if (readPreferences().closeToTray) {
-      e.preventDefault();
-      win.hide();
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => showWindow());
+  app.whenReady().then(async () => {
+    if (process.platform === "win32") {
+      app.setAppUserModelId("com.jhoanrr18.pocketpc.admin");
+    }
+    loadCredentials();
+    const preferences = readPreferences();
+    win = new BrowserWindow({
+      width: 1220,
+      height: 820,
+      minWidth: 930,
+      minHeight: 620,
+      show: false,
+      icon: fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined,
+      backgroundColor: "#081322",
+      autoHideMenuBar: true,
+      webPreferences: {
+        preload: path.join(__dirname, "preload.cjs"),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.on("will-navigate", (e) => e.preventDefault());
+    win.on("close", (e) => {
+      if (app.isQuitting) return;
+      if (readPreferences().closeToTray) {
+        e.preventDefault();
+        win.hide();
+      }
+    });
+    await win.loadFile(path.join(__dirname, "../dist/index.html"));
+    if (!preferences.startMinimized) win.show();
+    createTray();
+    if (await pingCredentials(credentials)) {
+      connect();
+    } else if (hasBundledAgent()) {
+      launchAgent().catch(() => connect());
+    } else {
+      connect();
     }
   });
-  await win.loadFile(path.join(__dirname, "../dist/index.html"));
-  if (!preferences.startMinimized) win.show();
-  createTray();
-  connect();
-});
+}
 app.on("window-all-closed", () => app.quit());

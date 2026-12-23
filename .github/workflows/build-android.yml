@@ -8,6 +8,7 @@ on:
     branches: [ main, master ]
     paths:
       - 'mobile_app/**'
+      - 'assets/**'
       - '.github/workflows/build-android.yml'
   workflow_dispatch: # Permite lanzarlo manualmente con un botón en GitHub
 
@@ -88,6 +89,11 @@ jobs:
         with:
           tag_name: latest
           name: Pocket PC (Última versión)
+          body: |
+            ## Descargas de Pocket PC
+
+            - **Android:** descarga `PocketPC-android.apk` desde los assets de esta release e instálalo en tu teléfono.
+            - **Windows x64:** descarga `PocketPC-Setup.exe` desde los assets de esta release (incluye el agente integrado y crea accesos directos en el Escritorio y Menú Inicio). Si aún no aparece en esta release, compílalo localmente ejecutando `.\compilar_pc.ps1` en la raíz del repositorio para obtener `release\PocketPC-Setup.exe`.
           files: mobile_app/build/app/outputs/flutter-apk/PocketPC-android.apk
           make_latest: true
           generate_release_notes: true

@@ -1,4 +1,5 @@
-import { MonitorSmartphone, QrCode, Smartphone } from "lucide-react";
+import { QrCode, Smartphone } from "lucide-react";
+import logoUrl from "../assets/logo.png";
 
 function pingLevel(ping?: number) {
   if (ping === undefined) return "";
@@ -24,7 +25,7 @@ export function TopBar({
 }) {
   return (
     <header>
-      <MonitorSmartphone size={26} />
+      <img className="brand-logo" src={logoUrl} alt="Pocket PC" />
       <strong>Pocket PC</strong>
       <span>v1.0.0</span>
       <div className={"pill ml-auto " + (phones ? "live" : "")}>
