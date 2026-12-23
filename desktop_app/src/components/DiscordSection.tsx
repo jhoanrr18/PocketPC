@@ -56,7 +56,7 @@ export function DiscordSection({
 
   useEffect(() => {
     refresh();
-    const id = setInterval(refresh, 6000);
+    const id = setInterval(() => { if (!document.hidden) void refresh(); }, 6000);
     return () => clearInterval(id);
   }, []);
 

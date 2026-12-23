@@ -736,7 +736,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: Icon(Icons.phone_android),
               title: Text('Pocket PC'),
               subtitle: Text('Control remoto para tu PC'),
-              trailing: Text('v1.0.1'),
+              trailing: Text('v1.0.2'),
             ),
           ),
           _SettingsRow(

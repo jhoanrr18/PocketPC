@@ -9,6 +9,7 @@ function pingLevel(ping?: number) {
 }
 
 export function TopBar({
+  version,
   phones,
   qr,
   connected,
@@ -16,6 +17,7 @@ export function TopBar({
   showPing,
   onTogglePing,
 }: {
+  version: string;
   phones?: number;
   qr: () => void;
   connected: boolean;
@@ -27,7 +29,7 @@ export function TopBar({
     <header>
       <img className="brand-logo" src={logoUrl} alt="Pocket PC" />
       <strong>Pocket PC</strong>
-      <span>v1.0.0</span>
+      <span>v{version}</span>
       <div className={"pill ml-auto " + (phones ? "live" : "")}>
         ●　
         {!connected

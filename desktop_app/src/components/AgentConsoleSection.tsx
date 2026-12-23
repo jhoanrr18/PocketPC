@@ -94,7 +94,7 @@ export function AgentConsoleSection({
 
   useEffect(() => {
     loadLogs();
-    const id = setInterval(loadLogs, 4000);
+    const id = setInterval(() => { if (!document.hidden) void loadLogs(); }, 4000);
     return () => clearInterval(id);
   }, []);
 

@@ -8,36 +8,29 @@ import {
   Ear,
   Keyboard,
   Mic,
-  Power,
   ShieldAlert,
   Trash2,
   Volume2,
 } from "lucide-react";
 import "./voice-assistant.css";
+import { request } from "../api/client";
+import { runCactus } from "../api/cactus";
 
 export type EngineStatus =
-  | "ready"
-  | "listening"
-  | "processing"
-  | "inactive"
-  | "no-mic";
+  "ready" | "listening" | "processing" | "inactive" | "no-mic";
 
 export type ActivationMode = "push-to-talk" | "wake-word";
 
-export type PermissionKey = "media" | "launcher" | "system" | "power";
+export type PermissionKey = "media" | "launcher" | "system";
 
 export type CommandStatus =
-  | "executed"
-  | "cancelled"
-  | "needs-confirmation"
-  | "discarded";
+  "executed" | "cancelled" | "needs-confirmation" | "discarded";
 
-/** Local cactus-compute settings. Shape matches a future pc_agent voice API. */
+/** Permissions checked by the local command handler. */
 export interface VoicePermissions {
   media: boolean;
   launcher: boolean;
   system: boolean;
-  power: boolean;
 }
 
 export interface VoiceAssistantSettings {
@@ -74,7 +67,7 @@ const DEFAULT_SETTINGS: VoiceAssistantSettings = {
   micSensitivity: 55,
   listenWindowSec: 6,
   confirmBeep: true,
-  permissions: { media: true, launcher: true, system: true, power: true },
+  permissions: { media: true, launcher: true, system: true },
 };
 
 const STATUS_LABEL: Record<EngineStatus, string> = {
@@ -97,7 +90,6 @@ const PERMISSIONS: {
   title: string;
   detail: string;
   icon: typeof Volume2;
-  critical?: boolean;
 }[] = [
   {
     key: "media",
@@ -107,97 +99,36 @@ const PERMISSIONS: {
   },
   {
     key: "launcher",
-    title: "Lanzador de apps y scripts",
-    detail: "Abrir Steam, Discord, OBS y scripts locales.",
+    title: "Aplicaciones",
+    detail: "Abrir programas .exe de tus accesos directos por nombre.",
     icon: AppWindow,
   },
   {
     key: "system",
     title: "Sistema y hardware",
-    detail: "Consultar CPU/RAM, procesos pesados y ping.",
+    detail: "Consultar el uso actual de CPU y RAM.",
     icon: Cpu,
-  },
-  {
-    key: "power",
-    title: "Energía",
-    detail: "Apagar, reiniciar o cerrar sesión.",
-    icon: Power,
-    critical: true,
   },
 ];
 
-type Example = {
-  phrase: string;
-  tool: string;
-  toolLabel: string;
-  permission: PermissionKey;
-  permissionLabel: string;
-  reply: string;
-  needsConfirm?: boolean;
-};
-
-const EXAMPLES: Example[] = [
-  {
-    phrase: "Pausa la música",
-    tool: "media.pause",
-    toolLabel: "Música · Pausa",
-    permission: "media",
-    permissionLabel: "Música y Volumen",
-    reply: "Listo. Puse la música en pausa.",
-  },
-  {
-    phrase: "Abre Steam",
-    tool: "launcher.open",
-    toolLabel: "Lanzador · Steam",
-    permission: "launcher",
-    permissionLabel: "Lanzador de apps y scripts",
-    reply: "Abriendo Steam.",
-  },
-  {
-    phrase: "¿Cuánta RAM estoy usando?",
-    tool: "system.memory",
-    toolLabel: "Sistema · RAM",
-    permission: "system",
-    permissionLabel: "Sistema y hardware",
-    reply: "Estás usando 11.4 GB de 32 GB (36%).",
-  },
-  {
-    phrase: "Apaga el PC en 30 min",
-    tool: "power.shutdown",
-    toolLabel: "Energía · Apagar",
-    permission: "power",
-    permissionLabel: "Energía",
-    reply: "Apagado programado para dentro de 30 minutos.",
-    needsConfirm: true,
-  },
+const EXAMPLES = [
+  "Abre la calculadora",
+  "Sube el volumen",
+  "Baja el volumen",
+  "Nivel de volumen",
+  "Silencia el sonido",
+  "Activa el sonido",
+  "Siguiente canción",
+  "Canción anterior",
+  "Play pausa",
+  "¿Cuánta RAM estoy usando?",
+  "Uso de CPU",
 ];
 
 const BARS = 18;
 
 function idleLevels() {
   return Array.from({ length: BARS }, () => 0.08);
-}
-
-function delay(ms: number) {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
-function playBeep() {
-  const Ctx = window.AudioContext;
-  if (!Ctx) return;
-  const ctx = new Ctx();
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.frequency.value = 880;
-  osc.type = "sine";
-  gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.07, ctx.currentTime + 0.02);
-  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.16);
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start();
-  osc.stop(ctx.currentTime + 0.18);
-  osc.onended = () => void ctx.close();
 }
 
 function useLevelMeter() {
@@ -235,56 +166,63 @@ function useLevelMeter() {
     stopRef.current = () => cancelAnimationFrame(raf);
   }, []);
 
-  const runLive = useCallback(async () => {
-    token.current += 1;
-    const mine = token.current;
-    stopRef.current();
-    stopRef.current = () => {};
-    if (!navigator.mediaDevices?.getUserMedia) return false;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-      });
-      if (token.current !== mine) {
-        stream.getTracks().forEach((track) => track.stop());
+  const runLive = useCallback(
+    async (onStream?: (stream: MediaStream) => void) => {
+      token.current += 1;
+      const mine = token.current;
+      stopRef.current();
+      stopRef.current = () => {};
+      if (!navigator.mediaDevices?.getUserMedia) return false;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true },
+        });
+        if (token.current !== mine) {
+          stream.getTracks().forEach((track) => track.stop());
+          return false;
+        }
+        const ctx = new AudioContext();
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 128;
+        analyser.smoothingTimeConstant = 0.72;
+        ctx.createMediaStreamSource(stream).connect(analyser);
+        const bins = new Uint8Array(analyser.frequencyBinCount);
+        let raf = 0;
+        const tick = () => {
+          analyser.getByteFrequencyData(bins);
+          setLevels(
+            Array.from({ length: BARS }, (_, i) => {
+              const start = Math.floor((i / BARS) * bins.length);
+              const end = Math.max(
+                start + 1,
+                Math.floor(((i + 1) / BARS) * bins.length),
+              );
+              let sum = 0;
+              for (let k = start; k < end; k++) sum += bins[k];
+              return Math.max(0.08, sum / (end - start) / 255);
+            }),
+          );
+          raf = requestAnimationFrame(tick);
+        };
+        raf = requestAnimationFrame(tick);
+        setSource("live");
+        stopRef.current = () => {
+          cancelAnimationFrame(raf);
+          stream.getTracks().forEach((track) => track.stop());
+          void ctx.close();
+        };
+        onStream?.(stream);
+        return true;
+      } catch {
+        if (token.current === mine) {
+          setSource("idle");
+          setLevels(idleLevels());
+        }
         return false;
       }
-      const ctx = new AudioContext();
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 128;
-      analyser.smoothingTimeConstant = 0.72;
-      ctx.createMediaStreamSource(stream).connect(analyser);
-      const bins = new Uint8Array(analyser.frequencyBinCount);
-      let raf = 0;
-      const tick = () => {
-        analyser.getByteFrequencyData(bins);
-        setLevels(
-          Array.from({ length: BARS }, (_, i) => {
-            const start = Math.floor((i / BARS) * bins.length);
-            const end = Math.max(start + 1, Math.floor(((i + 1) / BARS) * bins.length));
-            let sum = 0;
-            for (let k = start; k < end; k++) sum += bins[k];
-            return Math.max(0.08, sum / (end - start) / 255);
-          }),
-        );
-        raf = requestAnimationFrame(tick);
-      };
-      raf = requestAnimationFrame(tick);
-      setSource("live");
-      stopRef.current = () => {
-        cancelAnimationFrame(raf);
-        stream.getTracks().forEach((track) => track.stop());
-        void ctx.close();
-      };
-      return true;
-    } catch {
-      if (token.current === mine) {
-        setSource("idle");
-        setLevels(idleLevels());
-      }
-      return false;
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(
     () => () => {
@@ -327,31 +265,53 @@ export function VoiceAssistantPage({
   onHistoryChange,
   engineStatus,
 }: VoiceAssistantPageProps = {}) {
-  const [localSettings, setLocalSettings] = useState(DEFAULT_SETTINGS);
+  const [localSettings, setLocalSettings] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("voiceAccess") || "{}");
+      return {
+        ...DEFAULT_SETTINGS,
+        enabled: saved.enabled ?? true,
+        permissions: { ...DEFAULT_SETTINGS.permissions, ...saved.permissions },
+      } as VoiceAssistantSettings;
+    } catch {
+      return DEFAULT_SETTINGS;
+    }
+  });
   const [localHistory, setLocalHistory] = useState<CommandHistoryEntry[]>([]);
   const settings = settingsProp ?? localSettings;
   const history = historyProp ?? localHistory;
   const meter = useLevelMeter();
+  const [prompt, setPrompt] = useState("What's the weather in Lagos?");
+  const [isCommand, setIsCommand] = useState(false);
+  const [result, setResult] = useState("");
+  const recorder = useRef<MediaRecorder | null>(null);
+  const recordingTimer = useRef<number | undefined>(undefined);
+  const activeRequest = useRef(0);
+
+  function discardRecording() {
+    clearTimeout(recordingTimer.current);
+    if (recorder.current) recorder.current.ondataavailable = null;
+    recorder.current = null;
+    activeRequest.current++;
+  }
+  useEffect(() => () => discardRecording(), []);
   const [owner, setOwner] = useState<"test" | "ptt" | null>(null);
-  const [activity, setActivity] = useState<"listening" | "processing" | null>(null);
+  const [activity, setActivity] = useState<"listening" | "processing" | null>(
+    null,
+  );
   const [noMic, setNoMic] = useState(false);
   const [meterNote, setMeterNote] = useState(
     "Pulsa para ver la onda del micrófono.",
   );
-  const [stage, setStage] = useState<"idle" | "hear" | "tool" | "done">("idle");
-  const [feedback, setFeedback] = useState<{ tone: string; text: string } | null>(
-    null,
-  );
-  const [pending, setPending] = useState<{
-    entryId: string;
-    reply: string;
-  } | null>(null);
   const busy = useRef(false);
   const ownerRef = useRef<"test" | "ptt" | null>(null);
-  const confirmRef = useRef<HTMLButtonElement>(null);
   const pttRef = useRef({ begin: () => {}, end: () => {} });
 
   function commitSettings(next: VoiceAssistantSettings) {
+    localStorage.setItem(
+      "voiceAccess",
+      JSON.stringify({ enabled: next.enabled, permissions: next.permissions }),
+    );
     setLocalSettings(next);
     onSettingsChange?.(next);
   }
@@ -366,16 +326,15 @@ export function VoiceAssistantPage({
   const haltMeter = meter.halt;
   useEffect(() => {
     if (!settings.enabled) {
+      discardRecording();
+      busy.current = false;
+      setResult("");
       ownerRef.current = null;
       setOwner(null);
       setActivity(null);
       haltMeter();
     }
   }, [settings.enabled, haltMeter]);
-
-  useEffect(() => {
-    if (pending) confirmRef.current?.focus();
-  }, [pending]);
 
   const shown: EngineStatus =
     activity ??
@@ -385,15 +344,105 @@ export function VoiceAssistantPage({
   const wake = settings.wakeWord.trim() || "Pocket";
   const meterActive = meter.source !== "idle";
 
+  async function infer(input: string | Blob, command = false) {
+    if (busy.current || !settings.enabled) return;
+    const id = ++activeRequest.current;
+    busy.current = true;
+    setActivity("processing");
+    setIsCommand(command);
+    setResult(
+      command
+        ? "Interpretando la orden…"
+        : "Procesando en el PC… La primera descarga del modelo puede tardar varios minutos.",
+    );
+    let transcript = "";
+    try {
+      const response =
+        command && typeof input === "string"
+          ? input
+          : await runCactus(input, command);
+      if (id !== activeRequest.current) return;
+      if (!command) {
+        setResult(response);
+        return;
+      }
+      transcript = response.trim();
+      const { message, tool } = await request("aiCommand", {
+        transcript,
+        ...settings.permissions,
+      });
+      if (id !== activeRequest.current) return;
+      setResult(`«${transcript}» · ${message}`);
+      pushEntry({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        transcript,
+        tool,
+        toolLabel: message,
+        status: "executed",
+      });
+    } catch (err) {
+      if (id !== activeRequest.current) return;
+      const error =
+        String(err).split("Error: ").pop() ||
+        "No se pudo conectar con el agente.";
+      setResult(transcript ? `«${transcript}» · ${error}` : error);
+      if (transcript)
+        pushEntry({
+          id: crypto.randomUUID(),
+          at: new Date().toISOString(),
+          transcript,
+          tool: "voz",
+          toolLabel: error,
+          status: "discarded",
+        });
+    } finally {
+      if (id === activeRequest.current) {
+        busy.current = false;
+        setActivity(null);
+      }
+    }
+  }
+
+  function recordSpeech(stream: MediaStream) {
+    try {
+      const rec = new MediaRecorder(stream);
+      recorder.current = rec;
+      rec.ondataavailable = (event) => {
+        if (recorder.current !== rec) return;
+        recorder.current = null;
+        void infer(event.data, true);
+      };
+      rec.start();
+      recordingTimer.current = window.setTimeout(endPtt, 60000);
+    } catch {
+      setResult(
+        "No se pudo grabar el micrófono. Puedes seleccionar un archivo WAV.",
+      );
+    }
+  }
+
   async function openMeter(nextOwner: "test" | "ptt") {
+    if (nextOwner === "ptt") {
+      setIsCommand(true);
+      setResult("");
+    }
     ownerRef.current = nextOwner;
     setOwner(nextOwner);
     setActivity("listening");
-    const live = await meter.runLive();
+    const live = await meter.runLive(
+      nextOwner === "ptt" ? recordSpeech : undefined,
+    );
     if (ownerRef.current !== nextOwner) return;
     if (live) {
       setNoMic(false);
       setMeterNote("Señal real del micrófono.");
+      return;
+    }
+    if (nextOwner === "ptt") {
+      closeMeter("ptt");
+      setNoMic(true);
+      setResult("Sin acceso al micrófono. Revisa los permisos de Windows.");
       return;
     }
     setNoMic(true);
@@ -431,14 +480,21 @@ export function VoiceAssistantPage({
       settings.activationMode !== "push-to-talk" ||
       owner === "test" ||
       activity === "processing" ||
-      pending
+      busy.current
     ) {
       return;
     }
-    if (ownerRef.current === "ptt") return;
+    if (ownerRef.current || recorder.current) return;
     void openMeter("ptt");
   }
+  function cancelPtt() {
+    if (ownerRef.current !== "ptt") return;
+    discardRecording();
+    closeMeter("ptt");
+  }
   function endPtt() {
+    clearTimeout(recordingTimer.current);
+    if (recorder.current?.state === "recording") recorder.current.stop();
     closeMeter("ptt");
   }
   pttRef.current = { begin: beginPtt, end: endPtt };
@@ -449,7 +505,8 @@ export function VoiceAssistantPage({
       if (event.code !== "Space" || event.repeat) return;
       const target = event.target as HTMLElement | null;
       if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA") return;
-      if (target?.tagName === "BUTTON" && !target.classList.contains("va-ptt")) return;
+      if (target?.tagName === "BUTTON" && !target.classList.contains("va-ptt"))
+        return;
       event.preventDefault();
       pttRef.current.begin();
     }
@@ -457,9 +514,11 @@ export function VoiceAssistantPage({
       if (event.code !== "Space") return;
       pttRef.current.end();
     }
+    window.addEventListener("blur", cancelPtt);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     return () => {
+      window.removeEventListener("blur", cancelPtt);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
@@ -467,74 +526,6 @@ export function VoiceAssistantPage({
 
   function pushEntry(entry: CommandHistoryEntry) {
     commitHistory([entry, ...history].slice(0, 40));
-  }
-
-  async function runExample(example: Example) {
-    if (busy.current || pending) return;
-    busy.current = true;
-    setStage("hear");
-    if (!settings.enabled || !settings.permissions[example.permission]) {
-      const why = !settings.enabled
-        ? "El asistente está desactivado."
-        : `«${example.permissionLabel}» no está permitido.`;
-      pushEntry(makeEntry(example, "discarded"));
-      setFeedback({ tone: "bad", text: why });
-      setStage("done");
-      busy.current = false;
-      return;
-    }
-    setActivity("listening");
-    setFeedback({
-      tone: "live",
-      text:
-        settings.activationMode === "wake-word"
-          ? `Palabra clave «${wake}» detectada. Escuchando «${example.phrase}».`
-          : `Pulsación recibida. Escuchando «${example.phrase}».`,
-    });
-    await delay(settings.activationMode === "wake-word" ? 620 : 380);
-    if (settings.activationMode === "wake-word" && settings.confirmBeep) playBeep();
-    setActivity("processing");
-    setStage("tool");
-    setFeedback({
-      tone: "live",
-      text: `Llamando a ${example.tool}…`,
-    });
-    await delay(680);
-    if (example.needsConfirm) {
-      const entry = makeEntry(example, "needs-confirmation");
-      pushEntry(entry);
-      setPending({ entryId: entry.id, reply: example.reply });
-      setFeedback({
-        tone: "wait",
-        text: "Energía siempre pide confirmación antes de continuar.",
-      });
-      setStage("done");
-      setActivity(null);
-      busy.current = false;
-      return;
-    }
-    pushEntry(makeEntry(example, "executed"));
-    setFeedback({ tone: "ok", text: example.reply });
-    setStage("done");
-    setActivity(null);
-    busy.current = false;
-  }
-
-  function resolvePending(accept: boolean) {
-    if (!pending) return;
-    commitHistory(
-      history.map((entry) =>
-        entry.id === pending.entryId
-          ? { ...entry, status: accept ? "executed" : "cancelled" }
-          : entry,
-      ),
-    );
-    setFeedback(
-      accept
-        ? { tone: "ok", text: pending.reply }
-        : { tone: "muted", text: "Apagado cancelado. El PC sigue encendido." },
-    );
-    setPending(null);
   }
 
   return (
@@ -549,9 +540,12 @@ export function VoiceAssistantPage({
               <span className="va-kicker">cactus-compute</span>
               <div className="va-title-row">
                 <h1>Asistente de Voz IA</h1>
-                <span className="va-badge">Local · Privado (&lt; 50 MB)</span>
+                <span className="va-badge">Procesamiento local</span>
               </div>
-              <p className="va-muted">Motor local en el PC. El audio no sale del equipo.</p>
+              <p className="va-muted">
+                Mantén pulsada la barra espaciadora y suelta para ejecutar una
+                orden. Prueba «pon el volumen al 30 %» o «abre la calculadora».
+              </p>
             </div>
           </div>
           <div className="va-actions">
@@ -582,7 +576,9 @@ export function VoiceAssistantPage({
           type="button"
           className={"va-mic" + (owner === "test" ? " is-on" : "")}
           onClick={() => void toggleTest()}
-          disabled={!settings.enabled || activity === "processing" || owner === "ptt"}
+          disabled={
+            !settings.enabled || activity === "processing" || owner === "ptt"
+          }
         >
           <Mic size={18} />
           {owner === "test" ? "Detener prueba" : "Probar micrófono"}
@@ -601,6 +597,59 @@ export function VoiceAssistantPage({
         <p className="va-note">{meterNote}</p>
       </section>
 
+      <section className="va-card va-cactus">
+        <h2>Cactus · Texto, audio e imagen</h2>
+        <p className="va-muted">
+          El primer uso descarga el modelo correspondiente. El clima usa datos
+          fijos de ejemplo. Los archivos WAV solo se transcriben. Las órdenes se
+          ejecutan desde el micrófono o los botones de prueba.
+        </p>
+        <fieldset disabled={!settings.enabled || !!activity}>
+          <label className="va-field">
+            Consulta de clima
+            <input
+              type="text"
+              maxLength={500}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+            />
+          </label>
+          <button
+            className="va-mic"
+            type="button"
+            disabled={!prompt.trim()}
+            onClick={() => void infer(prompt.trim())}
+          >
+            Probar clima
+          </button>
+          <label>
+            Transcribir WAV
+            <input
+              type="file"
+              accept=".wav,audio/wav"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (file) void infer(file);
+              }}
+            />
+          </label>
+          <label>
+            Describir foto con Mirage
+            <input
+              type="file"
+              accept="image/png,image/jpeg"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (file) void infer(file);
+              }}
+            />
+          </label>
+        </fieldset>
+        {!isCommand && result && <pre role="status">{result}</pre>}
+      </section>
+
       <div className="va-grid">
         <section className="va-card" aria-label="Modo de activación">
           <div className="va-card-head">
@@ -613,8 +662,10 @@ export function VoiceAssistantPage({
             <button
               type="button"
               className={
-                "va-mode" + (settings.activationMode === "push-to-talk" ? " is-on" : "")
+                "va-mode" +
+                (settings.activationMode === "push-to-talk" ? " is-on" : "")
               }
+              disabled={!!activity}
               aria-pressed={settings.activationMode === "push-to-talk"}
               onClick={() => patch({ activationMode: "push-to-talk" })}
             >
@@ -622,19 +673,25 @@ export function VoiceAssistantPage({
                 <Keyboard size={18} />
               </span>
               <span className="va-check" aria-hidden>
-                {settings.activationMode === "push-to-talk" && <Check size={16} />}
+                {settings.activationMode === "push-to-talk" && (
+                  <Check size={16} />
+                )}
               </span>
               <span>
                 <strong>Pulsar para hablar</strong>
                 <em>Push-to-Talk</em>
               </span>
-              <p>0% falsos positivos, ideal en llamadas o con ruido.</p>
+              <p>
+                Mantén pulsado el botón o la barra espaciadora mientras hablas.
+              </p>
             </button>
             <button
               type="button"
               className={
-                "va-mode" + (settings.activationMode === "wake-word" ? " is-on" : "")
+                "va-mode" +
+                (settings.activationMode === "wake-word" ? " is-on" : "")
               }
+              disabled={!!activity}
               aria-pressed={settings.activationMode === "wake-word"}
               onClick={() => patch({ activationMode: "wake-word" })}
             >
@@ -648,88 +705,105 @@ export function VoiceAssistantPage({
                 <strong>Palabra de activación</strong>
                 <em>Wake Word</em>
               </span>
-              <p>Escucha en segundo plano solo cuando dices tu palabra clave.</p>
+              <p>
+                Modo de ejemplo. No hay escucha automática en segundo plano.
+              </p>
             </button>
           </div>
 
-          <label className="va-field">
-            <span>
-              Palabra de activación
-              <b>{wake}</b>
-            </span>
-            <input
-              type="text"
-              value={settings.wakeWord}
-              maxLength={24}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="Pocket, Jarvis, Computador"
-              onChange={(event) => patch({ wakeWord: event.target.value })}
-            />
-            <span className="va-preview">Di: {wake}, pausa la música</span>
-          </label>
+          {settings.activationMode === "wake-word" && (
+            <>
+              <label className="va-field">
+                <span>
+                  Palabra de activación
+                  <b>{wake}</b>
+                </span>
+                <input
+                  type="text"
+                  value={settings.wakeWord}
+                  maxLength={24}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="Pocket, Jarvis, Computador"
+                  onChange={(event) => patch({ wakeWord: event.target.value })}
+                />
+                <span className="va-preview">Di: {wake}, pausa la música</span>
+              </label>
 
-          <div className="va-sliders">
-            <label className="va-field">
-              <span className="va-slider-label">
-                Sensibilidad del micrófono
-                <b>{settings.micSensitivity}%</b>
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={settings.micSensitivity}
-                onChange={(event) =>
-                  patch({ micSensitivity: Number(event.target.value) })
-                }
-              />
-            </label>
-            <label className="va-field">
-              <span className="va-slider-label">
-                Tiempo de escucha tras activarse
-                <b>{settings.listenWindowSec} s</b>
-              </span>
-              <input
-                type="range"
-                min={3}
-                max={10}
-                step={1}
-                value={settings.listenWindowSec}
-                onChange={(event) =>
-                  patch({ listenWindowSec: Number(event.target.value) })
-                }
-              />
-            </label>
-          </div>
+              <div className="va-sliders">
+                <label className="va-field">
+                  <span className="va-slider-label">
+                    Sensibilidad del micrófono
+                    <b>{settings.micSensitivity}%</b>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={settings.micSensitivity}
+                    onChange={(event) =>
+                      patch({ micSensitivity: Number(event.target.value) })
+                    }
+                  />
+                </label>
+                <label className="va-field">
+                  <span className="va-slider-label">
+                    Tiempo de escucha tras activarse
+                    <b>{settings.listenWindowSec} s</b>
+                  </span>
+                  <input
+                    type="range"
+                    min={3}
+                    max={10}
+                    step={1}
+                    value={settings.listenWindowSec}
+                    onChange={(event) =>
+                      patch({ listenWindowSec: Number(event.target.value) })
+                    }
+                  />
+                </label>
+              </div>
 
-          <div className="va-beep">
-            <div>
-              <strong>Pitido de confirmación</strong>
-              <p className="va-muted">Suena al detectar la palabra clave.</p>
-            </div>
-            <Toggle
-              label="Pitido de confirmación al detectar la palabra clave"
-              on={settings.confirmBeep}
-              onChange={(confirmBeep) => patch({ confirmBeep })}
-            />
-          </div>
-
+              <div className="va-beep">
+                <div>
+                  <strong>Pitido de confirmación</strong>
+                  <p className="va-muted">
+                    Suena al detectar la palabra clave.
+                  </p>
+                </div>
+                <Toggle
+                  label="Pitido de confirmación al detectar la palabra clave"
+                  on={settings.confirmBeep}
+                  onChange={(confirmBeep) => patch({ confirmBeep })}
+                />
+              </div>
+            </>
+          )}
           {settings.activationMode === "push-to-talk" && (
             <button
               type="button"
               className={"va-ptt" + (owner === "ptt" ? " is-hold" : "")}
-              disabled={!settings.enabled || owner === "test" || activity === "processing"}
+              disabled={
+                !settings.enabled ||
+                owner === "test" ||
+                activity === "processing"
+              }
               onPointerDown={(event) => {
+                if (!event.isPrimary || event.button !== 0) return;
                 event.currentTarget.setPointerCapture(event.pointerId);
                 beginPtt();
               }}
               onPointerUp={endPtt}
-              onPointerCancel={endPtt}
+              onPointerCancel={cancelPtt}
             >
               <Mic size={16} />
               {owner === "ptt" ? "Escuchando…" : "Mantén pulsado para hablar"}
             </button>
+          )}
+          {isCommand && result && (
+            <p className="va-reply" role="status">
+              {result}
+            </p>
           )}
         </section>
 
@@ -749,31 +823,27 @@ export function VoiceAssistantPage({
               const Icon = item.icon;
               const allowed = settings.permissions[item.key];
               return (
-                <div
-                  key={item.key}
-                  className={"va-perm" + (item.critical ? " is-critical" : "")}
-                >
+                <div key={item.key} className="va-perm">
                   <div className="va-perm-top">
                     <span className="va-ico" aria-hidden>
                       <Icon size={17} />
                     </span>
                     <Toggle
+                      disabled={!!activity}
                       label={item.title}
                       on={allowed}
                       onChange={(value) =>
                         patch({
-                          permissions: { ...settings.permissions, [item.key]: value },
+                          permissions: {
+                            ...settings.permissions,
+                            [item.key]: value,
+                          },
                         })
                       }
                     />
                   </div>
                   <strong>{item.title}</strong>
                   <p>{item.detail}</p>
-                  {item.critical && (
-                    <span className="va-badge va-badge-warn">
-                      Protección crítica · Siempre pide confirmación
-                    </span>
-                  )}
                 </div>
               );
             })}
@@ -781,36 +851,26 @@ export function VoiceAssistantPage({
         </section>
       </div>
 
-      <section className="va-card" aria-label="Comandos de ejemplo">
-        <span className="va-kicker">Prueba rápida</span>
-        <h2>Comandos de ejemplo</h2>
+      <section className="va-card" aria-label="Comandos de voz">
+        <h2>Probar comandos</h2>
         <p className="va-muted">
-          Pulsa una frase para simular detección, herramienta y respuesta.
+          Cada botón ejecuta una acción real. Para abrir otra aplicación, di
+          «abre» y su nombre en los accesos directos. «Pausa» y «reanuda» envían
+          la misma tecla de reproducción y pausa.
         </p>
         <div className="va-chips">
-          {EXAMPLES.map((example) => (
+          {EXAMPLES.map((phrase) => (
             <button
-              key={example.phrase}
+              key={phrase}
               type="button"
               className="va-chip"
-              onClick={() => void runExample(example)}
-              disabled={activity !== null || pending !== null}
+              onClick={() => void infer(phrase, true)}
+              disabled={!settings.enabled || activity !== null}
             >
-              {example.phrase}
+              {phrase}
             </button>
           ))}
         </div>
-        <div className="va-pipeline" data-stage={stage}>
-          <span>1 · Detección</span>
-          <span>2 · Tool calling</span>
-          <span>3 · Respuesta</span>
-        </div>
-        {feedback && (
-          <div className={"va-reply is-" + feedback.tone} aria-live="polite">
-            <strong>Asistente</strong>
-            <p>{feedback.text}</p>
-          </div>
-        )}
       </section>
 
       <section className="va-card" aria-label="Historial reciente">
@@ -850,63 +910,15 @@ export function VoiceAssistantPage({
                       {entry.toolLabel} · {entry.tool}
                     </span>
                   </div>
-                  <span className={"va-pill is-" + meta.tone}>{meta.label}</span>
+                  <span className={"va-pill is-" + meta.tone}>
+                    {meta.label}
+                  </span>
                 </div>
               );
             })}
           </div>
         )}
       </section>
-
-      {pending && (
-        <div
-          className="va-modal"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) resolvePending(false);
-          }}
-        >
-          <div
-            className="va-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="va-power-title"
-          >
-            <span className="va-badge va-badge-warn">
-              <Bell size={13} /> Energía
-            </span>
-            <h2 id="va-power-title">Confirmar apagado</h2>
-            <p className="va-muted">
-              El asistente quiere ejecutar <b>power.shutdown</b>: apagar el PC en
-              30 minutos. Esta acción siempre pide confirmación.
-            </p>
-            <div className="va-dialog-actions">
-              <button type="button" onClick={() => resolvePending(false)}>
-                Cancelar
-              </button>
-              <button
-                type="button"
-                className="va-danger"
-                ref={confirmRef}
-                onClick={() => resolvePending(true)}
-              >
-                Confirmar apagado
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
-}
-
-function makeEntry(example: Example, status: CommandStatus): CommandHistoryEntry {
-  return {
-    id: crypto.randomUUID(),
-    at: new Date().toISOString(),
-    transcript: example.phrase,
-    tool: example.tool,
-    toolLabel: example.toolLabel,
-    status,
-  };
 }

@@ -57,7 +57,7 @@ export function ObsSection({
 
   useEffect(() => {
     refresh();
-    const id = setInterval(refresh, 5000);
+    const id = setInterval(() => { if (!document.hidden) void refresh(); }, 5000);
     return () => clearInterval(id);
   }, [integrations.obsPort, integrations.obsPassword]);
 

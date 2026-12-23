@@ -36,11 +36,15 @@ export function ReactiveMargins({
     let raf = 0;
     let phase = 0;
 
-    const draw = () => {
+    let previous = -Infinity;
+    const draw = (time: number) => {
+      raf = requestAnimationFrame(draw);
+      if (time - previous < 1000 / 24) return;
+      previous = time;
       const dpr = window.devicePixelRatio || 1;
       const width = window.innerWidth;
       const height = window.innerHeight;
-      if (canvas.width !== Math.round(width * dpr)) {
+      if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
         canvas.width = Math.round(width * dpr);
         canvas.height = Math.round(height * dpr);
       }
@@ -67,9 +71,8 @@ export function ReactiveMargins({
       } else {
         drawPulse(ctx, width, height, accent, accent2, bass, energy, phase);
       }
-      raf = requestAnimationFrame(draw);
     };
-    draw();
+    raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
   }, [enabled, bands]);
 

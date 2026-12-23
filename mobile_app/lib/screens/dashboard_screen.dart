@@ -51,6 +51,7 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   final _history = StatsHistory(maxPoints: 60);
   Stream<Map<String, dynamic>>? _historyStream;
+  Stream<Map<String, dynamic>>? _source;
   ChartType _chartType = ChartType.donut;
 
   List<ProcessInfo> _processes = const [];
@@ -63,6 +64,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    _source = widget.stream;
     _historyStream = _trackHistory(widget.stream);
     _startProcessesPolling();
   }
@@ -71,7 +73,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void didUpdateWidget(covariant DashboardScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.stream, widget.stream)) {
-      _history.clear();
+      if (widget.stream != null && !identical(widget.stream, _source)) {
+        _source = widget.stream;
+        _history.clear();
+      }
       _historyStream = _trackHistory(widget.stream);
       _startProcessesPolling();
     }
@@ -83,7 +88,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (widget.loadProcesses == null || widget.stream == null) return;
     _loadProcesses();
     _processesTimer = Timer.periodic(
-      const Duration(seconds: 6),
+      const Duration(seconds: 10),
       (_) => _loadProcesses(),
     );
   }
@@ -263,12 +268,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: SizedBox(
             key: ValueKey<ChartType>(_chartType),
             height: 178,
-            child: _chartStage(
-              cpu: cpu,
-              ram: ram,
-              disk: disk,
-              scheme: scheme,
-            ),
+            child: _chartStage(cpu: cpu, ram: ram, disk: disk, scheme: scheme),
           ),
         )
       else
@@ -364,9 +364,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
       case ChartType.bars:
         return _BarsChart(metrics: metrics);
       case ChartType.lines:
-        return _TrendsChart(points: _history.points, filled: false, scheme: scheme);
+        return _TrendsChart(
+          points: _history.points,
+          filled: false,
+          scheme: scheme,
+        );
       case ChartType.area:
-        return _TrendsChart(points: _history.points, filled: true, scheme: scheme);
+        return _TrendsChart(
+          points: _history.points,
+          filled: true,
+          scheme: scheme,
+        );
       case ChartType.gauge:
         return _GaugeChart(value: cpu, scheme: scheme);
     }
@@ -464,7 +472,11 @@ class _PingChip extends StatelessWidget {
           const SizedBox(width: 7),
           Text(
             text,
-            style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12),
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+            ),
           ),
         ],
       ),
@@ -606,22 +618,14 @@ class _DonutRow extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
         for (final metric in metrics)
-          _Donut(
-            value: metric.value,
-            label: metric.label,
-            color: metric.color,
-          ),
+          _Donut(value: metric.value, label: metric.label, color: metric.color),
       ],
     );
   }
 }
 
 class _Donut extends StatelessWidget {
-  const _Donut({
-    required this.value,
-    required this.label,
-    required this.color,
-  });
+  const _Donut({required this.value, required this.label, required this.color});
 
   final double value;
   final String label;
@@ -649,10 +653,8 @@ class _Donut extends StatelessWidget {
               child: Center(
                 child: Text(
                   '${animated.round()}%',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    color: color,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(color: color, fontWeight: FontWeight.w700),
                 ),
               ),
             ),
@@ -727,7 +729,10 @@ class _BarsChart extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   TweenAnimationBuilder<double>(
-                    tween: Tween<double>(begin: 0, end: metric.value.clamp(0, 100)),
+                    tween: Tween<double>(
+                      begin: 0,
+                      end: metric.value.clamp(0, 100),
+                    ),
                     duration: const Duration(milliseconds: 700),
                     curve: Curves.easeOutCubic,
                     builder: (context, value, _) => Text(
@@ -781,7 +786,10 @@ class _BarsChart extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Text(metric.label, style: Theme.of(context).textTheme.labelSmall),
+                  Text(
+                    metric.label,
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
                 ],
               ),
             ),
@@ -949,10 +957,8 @@ class _GaugeChart extends StatelessWidget {
                   alignment: const Alignment(0, -0.05),
                   child: Text(
                     '${animated.round()}%',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      color: color,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.headlineSmall
+                        ?.copyWith(color: color, fontWeight: FontWeight.w700),
                   ),
                 ),
               ],
@@ -981,8 +987,7 @@ class _GaugePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     const stroke = 12.0;
     final center = Offset(size.width / 2, size.height * 0.88);
-    final radius =
-        math.min(size.width / 2, size.height * 0.88) - stroke;
+    final radius = math.min(size.width / 2, size.height * 0.88) - stroke;
     final rect = Rect.fromCircle(center: center, radius: radius);
     final base = Paint()
       ..style = PaintingStyle.stroke
@@ -1003,8 +1008,8 @@ class _GaugePainter extends CustomPainter {
       progress,
     );
     final angle = math.pi + math.pi * (value.clamp(0, 100) / 100);
-    final needleEnd = center +
-        Offset(math.cos(angle), math.sin(angle)) * (radius - 8);
+    final needleEnd =
+        center + Offset(math.cos(angle), math.sin(angle)) * (radius - 8);
     final needle = Paint()
       ..color = color
       ..strokeWidth = 3
@@ -1036,11 +1041,7 @@ class _ProcessesCard extends StatelessWidget {
     final theme = Theme.of(context);
     final maxCpu = processes.isEmpty
         ? 1.0
-        : processes
-              .map((p) => p.cpu)
-              .reduce(math.max)
-              .clamp(1, 100)
-              .toDouble();
+        : processes.map((p) => p.cpu).reduce(math.max).clamp(1, 100).toDouble();
     return GlassCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1076,7 +1077,10 @@ class _ProcessesCard extends StatelessWidget {
           if (error != null)
             Text(error!, style: TextStyle(color: theme.colorScheme.error))
           else if (processes.isEmpty)
-            Text('Sin datos de procesos todavía.', style: theme.textTheme.bodySmall)
+            Text(
+              'Sin datos de procesos todavía.',
+              style: theme.textTheme.bodySmall,
+            )
           else
             for (final process in processes)
               Padding(

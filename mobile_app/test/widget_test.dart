@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocket_pc_mobile/main.dart';
+import 'package:pocket_pc_mobile/screens/settings_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -17,6 +18,7 @@ void main() {
     await tester.pumpWidget(const PocketPcApp());
 
     expect(find.text('Pocket PC'), findsOneWidget);
+    expect(find.byType(SettingsScreen, skipOffstage: false), findsNothing);
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.byType(NavigationRail), findsNothing);
 

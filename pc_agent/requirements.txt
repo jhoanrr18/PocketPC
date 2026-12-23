@@ -6,3 +6,6 @@ Pillow>=10.0,<13.0
 python-multipart>=0.0.9,<1.0
 uvicorn[standard]>=0.30,<1.0
 pydantic>=2.7,<3
+cactus-compute==4.4.0
+pycaw==20260927; sys_platform == "win32"
+anyio>=4,<5

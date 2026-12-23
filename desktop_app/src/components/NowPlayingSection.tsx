@@ -42,10 +42,12 @@ function AudioBars({ bands }: { bands: BandsRef }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let raf = 0;
+    let previous: number[] | undefined;
     const tick = () => {
       const bars = ref.current?.children;
       const values = bands.current;
-      if (bars) {
+      if (bars && previous !== values) {
+        previous = values;
         for (let i = 0; i < bars.length; i++) {
           const value = values[i] ?? 0;
           (bars[i] as HTMLElement).style.height =
@@ -145,7 +147,7 @@ export function NowPlayingSection({
             <SkipForward size={18} />
           </button>
         </div>
-        <AudioBars bands={bands} />
+        {playing && <AudioBars bands={bands} />}
         <p className="hint now-hint">
           Espectro de audio real capturado del sistema. Compatible con Spotify,
           YouTube Music y cualquier reproductor de Windows.

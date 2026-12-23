@@ -41,8 +41,13 @@ class _ConnectionsPanelState extends State<ConnectionsPanel> {
   bool _loadingQr = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!TickerMode.valuesOf(context).enabled) {
+      _refreshTimer?.cancel();
+      return;
+    }
+    if (_refreshTimer?.isActive == true) return;
     _refreshNetwork();
     _refreshTimer = Timer.periodic(
       const Duration(seconds: 15),
@@ -185,10 +190,7 @@ class _ConnectionsPanelState extends State<ConnectionsPanel> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    Icons.error_outline,
-                    color: theme.colorScheme.error,
-                  ),
+                  Icon(Icons.error_outline, color: theme.colorScheme.error),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(

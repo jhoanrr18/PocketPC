@@ -71,7 +71,7 @@ class ControlPage extends StatefulWidget {
   State<ControlPage> createState() => _ControlPageState();
 }
 
-class _ControlPageState extends State<ControlPage> {
+class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
   static const _destinations = [
     (id: 'dashboard', label: 'Dashboard', icon: Icons.dashboard_outlined),
     (id: 'launcher', label: 'Lanzador', icon: Icons.apps_outlined),
@@ -87,6 +87,58 @@ class _ControlPageState extends State<ControlPage> {
   WebSocketChannel? _channel;
   Stream<Map<String, dynamic>>? _statsStream;
   Timer? _pingTimer;
+  bool _foreground = true;
+  final _visited = <String>{};
+  String? _sentView;
+  ApiService? _pingApi;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final visible = state == AppLifecycleState.resumed;
+    if (_foreground == visible) return;
+    setState(() => _foreground = visible);
+    if (!visible) {
+      _reconnectTimer?.cancel();
+    } else if (_status != 'Conectado') {
+      _scheduleReconnect();
+    }
+    _syncView();
+  }
+
+  void _selectPage(String page) {
+    if (_selectedPage == page) return;
+    setState(() => _selectedPage = page);
+    _syncView();
+    if (page == 'media') _emitPlayback();
+  }
+
+  void _syncView() {
+    final channel = _channel;
+    final api = _pingApi;
+    if (channel == null || api == null || _status != 'Conectado') return;
+    final stats = _selectedPage == 'dashboard' || _selectedPage == 'energy';
+    final audio =
+        _selectedPage == 'media' || widget.settings.media.reactiveMargins;
+    final view = !_foreground
+        ? 'idle'
+        : stats
+        ? (audio ? 'full' : 'stats')
+        : audio
+        ? 'media'
+        : 'idle';
+    if (_sentView != view) {
+      _sentView = view;
+      channel.sink.add(jsonEncode({'type': 'view', 'view': view}));
+    }
+    if (_foreground &&
+        _selectedPage == 'dashboard' &&
+        widget.settings.widgets.showPing) {
+      if (_pingTimer?.isActive != true) _startPingMonitor(api, channel);
+    } else {
+      _pingTimer?.cancel();
+    }
+  }
+
   Timer? _reconnectTimer;
   int? _pingMilliseconds;
   String? _pingError;
@@ -112,6 +164,7 @@ class _ControlPageState extends State<ControlPage> {
         orElse: () => 'settings',
       );
     }
+    _syncView();
   }
 
   List<String> _visiblePages() {
@@ -125,6 +178,7 @@ class _ControlPageState extends State<ControlPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_restoreStartup());
   }
 
@@ -270,8 +324,7 @@ class _ControlPageState extends State<ControlPage> {
   Future<Uint8List> _loadMediaBytes(String filename) =>
       _requireApi().getMediaBytes(filename);
 
-  Future<List<String>> _loadPcBackgrounds() =>
-      _requireApi().getPcBackgrounds();
+  Future<List<String>> _loadPcBackgrounds() => _requireApi().getPcBackgrounds();
 
   Future<SystemNetworkInfo> _loadSystemNetwork() =>
       _requireApi().getSystemNetwork();
@@ -314,16 +367,14 @@ class _ControlPageState extends State<ControlPage> {
   Future<bool> _sendPower(String action, {int? seconds}) async {
     try {
       await _requireApi().sendPower(action, seconds: seconds);
-      _showMessage(
-        switch (action) {
-          'cancel' => 'Cuenta regresiva cancelada.',
-          'hibernate' => 'Hibernación enviada al PC.',
-          'logout' => 'Cierre de sesión enviado al PC.',
-          'screen_off' => 'Pantalla del PC apagada.',
-          'shutdown' when seconds != null => 'Apagado programado en el PC.',
-          _ => 'Acción de energía enviada.',
-        },
-      );
+      _showMessage(switch (action) {
+        'cancel' => 'Cuenta regresiva cancelada.',
+        'hibernate' => 'Hibernación enviada al PC.',
+        'logout' => 'Cierre de sesión enviado al PC.',
+        'screen_off' => 'Pantalla del PC apagada.',
+        'shutdown' when seconds != null => 'Apagado programado en el PC.',
+        _ => 'Acción de energía enviada.',
+      });
       return true;
     } on ApiException catch (error) {
       _showMessage(error.message);
@@ -425,13 +476,28 @@ class _ControlPageState extends State<ControlPage> {
 
     setState(() {
       _channel = channel;
-      _statsStream = _watchStats(channel);
+      // One subscription consumes settings even if no metrics page is mounted.
+      final stats = StreamController<Map<String, dynamic>>.broadcast();
+      _watchStats(channel).listen(
+        (event) {
+          if (identical(_channel, channel) &&
+              _foreground &&
+              event.containsKey('cpu')) {
+            stats.add(event);
+          }
+        },
+        onError: stats.addError,
+        onDone: stats.close,
+      );
+      _statsStream = stats.stream;
+      _pingApi = api;
+      _sentView = null;
       _connecting = false;
       _status = 'Conectado';
       _connectionError = null;
       _shouldReconnect = true;
     });
-    _startPingMonitor(api, channel);
+    _syncView();
 
     try {
       await _applyAppSettings(await api.getSettings());
@@ -483,7 +549,11 @@ class _ControlPageState extends State<ControlPage> {
   }
 
   void _scheduleReconnect() {
-    if (!_shouldReconnect || _reconnectTimer?.isActive == true) return;
+    if (!_foreground ||
+        !_shouldReconnect ||
+        _reconnectTimer?.isActive == true) {
+      return;
+    }
     _reconnectTimer = Timer(const Duration(seconds: 5), () {
       if (mounted && _shouldReconnect && !_connecting) {
         unawaited(_connect());
@@ -534,7 +604,11 @@ class _ControlPageState extends State<ControlPage> {
           final message = Map<String, dynamic>.from(value);
           switch (message['type']) {
             case 'audio':
-              _handleAudioFrame(message);
+              if (_foreground &&
+                  (_selectedPage == 'media' ||
+                      widget.settings.media.reactiveMargins)) {
+                _handleAudioFrame(message);
+              }
             case 'settings_updated':
               final settings = message['settings'];
               if (settings is! Map) {
@@ -602,7 +676,7 @@ class _ControlPageState extends State<ControlPage> {
     _pingTimer?.cancel();
     unawaited(_probePing(api, channel));
     _pingTimer = Timer.periodic(
-      const Duration(seconds: 5),
+      const Duration(seconds: 10),
       (_) => unawaited(_probePing(api, channel)),
     );
   }
@@ -648,7 +722,9 @@ class _ControlPageState extends State<ControlPage> {
   }
 
   void _emitPlayback() {
-    if (_mediaController.isClosed) return;
+    if (_mediaController.isClosed || !_foreground || _selectedPage != 'media') {
+      return;
+    }
     _mediaController.add(
       MediaPlayback(info: _latestMedia, bands: _latestBands),
     );
@@ -674,6 +750,7 @@ class _ControlPageState extends State<ControlPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pingTimer?.cancel();
     _reconnectTimer?.cancel();
     _addressController.dispose();
@@ -686,13 +763,15 @@ class _ControlPageState extends State<ControlPage> {
 
   @override
   Widget build(BuildContext context) {
+    _visited.add(_selectedPage);
+    final dashboard = _foreground && _selectedPage == 'dashboard';
     final screensByPage = <String, Widget>{
       'dashboard': DashboardScreen(
-        stream: _statsStream,
+        stream: dashboard ? _statsStream : null,
         status: _status,
         connectionError: _connectionError,
         widgets: widget.settings.widgets,
-        loadProcesses: _loadProcesses,
+        loadProcesses: dashboard ? _loadProcesses : null,
       ),
       'launcher': LauncherScreen(
         loadApps: _loadApps,
@@ -713,7 +792,9 @@ class _ControlPageState extends State<ControlPage> {
         onAction: _sendPower,
         onPowerAction: _sendPower,
         authorizeCriticalAction: _authorizeCriticalAction,
-        statsStream: _statsStream,
+        statsStream: _foreground && _selectedPage == 'energy'
+            ? _statsStream
+            : null,
         confirmCritical: widget.settings.accessibility.confirmPower,
         onConfirmCriticalChanged: (value) => _changeAppSettingsLocally(
           widget.settings.copyWith(
@@ -756,7 +837,13 @@ class _ControlPageState extends State<ControlPage> {
     );
     final screens = [
       for (final destination in visibleDestinations)
-        screensByPage[destination.id]!,
+        TickerMode(
+          key: ValueKey(destination.id),
+          enabled: _foreground && destination.id == _selectedPage,
+          child: _visited.contains(destination.id)
+              ? screensByPage[destination.id]!
+              : const SizedBox.shrink(),
+        ),
     ];
 
     final server = _serverUri();
@@ -773,7 +860,7 @@ class _ControlPageState extends State<ControlPage> {
       loadMediaBytes: _loadMediaBytes,
       onBackgroundError: (error) =>
           _showMessage('No se pudo cargar el fondo multimedia: $error'),
-      overlay: widget.settings.media.reactiveMargins
+      overlay: _foreground && widget.settings.media.reactiveMargins
           ? ReactiveMargins(
               bands: _bandsNotifier,
               style: widget.settings.media.marginStyle,
@@ -792,9 +879,7 @@ class _ControlPageState extends State<ControlPage> {
                         selectedIndex: selectedIndex,
                         labelType: NavigationRailLabelType.all,
                         onDestinationSelected: (index) {
-                          setState(
-                            () => _selectedPage = visibleDestinations[index].id,
-                          );
+                          _selectPage(visibleDestinations[index].id);
                         },
                         destinations: [
                           for (final destination in visibleDestinations)
@@ -823,9 +908,7 @@ class _ControlPageState extends State<ControlPage> {
                 : NavigationBar(
                     selectedIndex: selectedIndex,
                     onDestinationSelected: (index) {
-                      setState(
-                        () => _selectedPage = visibleDestinations[index].id,
-                      );
+                      _selectPage(visibleDestinations[index].id);
                     },
                     destinations: [
                       for (final destination in visibleDestinations)

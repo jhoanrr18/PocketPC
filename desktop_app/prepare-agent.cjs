@@ -7,6 +7,8 @@ const executable = path.join(agent, "dist/verified/PocketPCAgent.exe");
 const inputs = [
   "build.ps1",
   "main.py",
+  "cactus_ai.py",
+  "voice.py",
   "icon.ico",
   "logo.png",
   "requirements.txt",

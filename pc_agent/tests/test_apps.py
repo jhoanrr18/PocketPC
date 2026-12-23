@@ -43,14 +43,20 @@ class AppCatalogTests(unittest.TestCase):
         listed = self.client.get("/apps", headers=headers)
         self.assertIn(app_item, listed.json())
 
-        with patch("pc_agent.main.subprocess.Popen") as popen:
+        with (
+            patch("pc_agent.main.subprocess.Popen") as popen,
+            patch.object(agent.os, "startfile", create=True) as startfile,
+        ):
             response = self.client.post(
                 "/action/open",
                 headers=headers,
                 json={"app": app_item["id"]},
             )
         self.assertEqual(response.status_code, 200)
-        popen.assert_called_once_with([str(executable.resolve())])
+        if agent.os.name == "nt":
+            startfile.assert_called_once_with(str(executable.resolve()))
+        else:
+            popen.assert_called_once_with([str(executable.resolve())])
 
         deleted = self.client.delete(f"/apps/{app_item['id']}", headers=headers)
         self.assertEqual(deleted.status_code, 200)

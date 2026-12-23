@@ -135,6 +135,15 @@ function restartAgentWithPrevious(previous) {
     signal: AbortSignal.timeout(2000),
   }).catch(() => {});
 }
+function needsAgentUpdate() {
+  const installed = path.join(agentDirectory(), "PocketPCAgent.exe");
+  if (!fs.existsSync(installed)) return true;
+  const bundled = bundledAgentPath();
+  if (fs.statSync(installed).size !== fs.statSync(bundled).size) return true;
+  const hash = file => require("node:crypto").createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  return hash(installed) !== hash(bundled);
+}
+
 async function launchAgent() {
   if (agentLaunchPromise) return agentLaunchPromise;
   agentLaunchPromise = (async () => {
@@ -158,25 +167,11 @@ async function launchAgent() {
 
     if (!agent) {
       fs.mkdirSync(dir, { recursive: true });
-      let needsCopy = !fs.existsSync(exe);
-      if (!needsCopy) {
-        try {
-          const srcStat = fs.statSync(src);
-          const dstStat = fs.statSync(exe);
-          needsCopy = srcStat.size !== dstStat.size || srcStat.mtimeMs > dstStat.mtimeMs;
-        } catch {
-          needsCopy = true;
-        }
-      }
-      if (needsCopy) {
+      if (needsAgentUpdate()) {
         try {
           fs.copyFileSync(src, exe);
         } catch {
-          if (!fs.existsSync(exe)) {
-            throw Error(
-              "No se pudo preparar el agente incluido. Si ya está abierto, selecciona su config.json o pulsa Reintentar.",
-            );
-          }
+          throw Error("No se pudo actualizar el agente. Sal de Pocket PC desde la bandeja y vuelve a iniciar la aplicación.");
         }
       }
       agent = require("node:child_process").spawn(exe, [], {
@@ -235,6 +230,11 @@ function config(file) {
     throw Error("Configuración incorrecta");
   return { token, port };
 }
+let view = "presence";
+function sendView() {
+  if (socket?.readyState === WebSocket.OPEN)
+    socket.send(JSON.stringify({ type: "view", view }));
+}
 function connect() {
   clearTimeout(retry);
   socket?.terminate();
@@ -247,7 +247,11 @@ function connect() {
     },
   ));
   ws.on("error", () => ws.terminate());
-  ws.on("open", () => win.webContents.send("stats", { online: true }));
+  ws.on("open", () => {
+    if (ws !== socket || win.isDestroyed()) return;
+    sendView();
+    win.webContents.send("stats", { online: true });
+  });
   ws.on("message", (data) => {
     if (ws !== socket || win.isDestroyed()) return;
     try {
@@ -263,6 +267,11 @@ function connect() {
   });
 }
 const routes = {
+  aiWeather: ["POST", "/ai/weather"],
+  aiCommand: ["POST", "/ai/command"],
+  aiAudio: ["POST", "/ai/transcribe"],
+  aiSpeech: ["POST", "/ai/transcribe?speech_command=true"],
+  aiImage: ["POST", "/ai/describe"],
   settings: ["GET", "/settings"],
   save: ["PUT", "/settings"],
   network: ["GET", "/system/network"],
@@ -290,6 +299,13 @@ const routes = {
 ipcMain.handle("request", async (e, key, value) => {
   if (e.senderFrame !== win.webContents.mainFrame)
     throw Error("Origen desconocido");
+  if (key === "view") {
+    if (!["idle", "presence", "stats", "media", "full"].includes(value))
+      throw Error("Vista no válida");
+    view = value;
+    sendView();
+    return;
+  }
   if (key === "bundled") return hasBundledAgent();
   if (key === "launch" && app.isPackaged) return launchAgent();
   if (key === "retry") {
@@ -425,10 +441,10 @@ ipcMain.handle("request", async (e, key, value) => {
           : routes[key];
   const headers = { "X-Token": credentials.token };
   let body;
-  if (key === "upload") {
+  if (["upload", "aiAudio", "aiSpeech", "aiImage"].includes(key)) {
     body = new FormData();
     body.append("file", new Blob([value.bytes]), value.name);
-  } else if (["save", "add"].includes(key)) {
+  } else if (["save", "add", "aiWeather", "aiCommand"].includes(key)) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(value);
   } else if (key === "openApp") {
@@ -453,7 +469,7 @@ ipcMain.handle("request", async (e, key, value) => {
     body,
     redirect: "error",
     signal: AbortSignal.timeout(
-      key === "upload" || key === "media"
+      key.startsWith("ai") ? 600000 : key === "upload" || key === "media"
         ? 60000
         : key === "obs" || key === "obsAction"
           ? 15000
@@ -538,6 +554,13 @@ if (!gotLock) {
     createTray();
     if (await pingCredentials(credentials)) {
       connect();
+      if (hasBundledAgent() && activeConfigPath() === path.join(agentDirectory(), "config.json") && needsAgentUpdate()) {
+        dialog.showMessageBox(win, {
+          type: "info",
+          message: "Hay una actualización del agente de Pocket PC",
+          detail: "El agente anterior sigue en ejecución. Cierra el administrador y el agente desde la bandeja de Windows y vuelve a abrir Pocket PC para aplicar la actualización."
+        });
+      }
     } else if (hasBundledAgent()) {
       launchAgent().catch(() => connect());
     } else {

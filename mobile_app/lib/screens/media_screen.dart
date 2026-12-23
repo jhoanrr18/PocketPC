@@ -15,15 +15,15 @@ class MediaPlayback {
   final Map<String, dynamic> info;
   final List<double> bands;
 
-  bool get available => info['available'] == true && (info['title'] ?? '') != '';
+  bool get available =>
+      info['available'] == true && (info['title'] ?? '') != '';
   bool get playing => info['status'] == 'playing';
   String get title => info['title']?.toString() ?? '';
   String get artist => info['artist']?.toString() ?? '';
   String get album => info['album']?.toString() ?? '';
   String get source => info['source']?.toString() ?? 'Reproductor';
-  int get positionMs => info['positionMs'] is num
-      ? (info['positionMs'] as num).toInt()
-      : 0;
+  int get positionMs =>
+      info['positionMs'] is num ? (info['positionMs'] as num).toInt() : 0;
   int get durationMs =>
       info['durationMs'] is num ? (info['durationMs'] as num).toInt() : 0;
   String? get thumbnail => info['thumbnail']?.toString();
@@ -90,10 +90,7 @@ class MediaScreen extends StatelessWidget {
             if (settings.showNowPlaying) {
               return _NowPlayingCard(playback: playback, onAction: onAction);
             }
-            return _CompactControlsCard(
-              playback: playback,
-              onAction: onAction,
-            );
+            return _CompactControlsCard(playback: playback, onAction: onAction);
           },
         ),
         const SizedBox(height: 16),
@@ -133,10 +130,7 @@ class _RoundControl extends StatelessWidget {
         icon: iconWidget,
         padding: EdgeInsets.zero,
         constraints: constraints,
-        style: IconButton.styleFrom(
-          shape: const CircleBorder(),
-          elevation: 2,
-        ),
+        style: IconButton.styleFrom(shape: const CircleBorder(), elevation: 2),
       );
     }
     return IconButton.filledTonal(
@@ -229,17 +223,31 @@ class _VolumeControls extends StatelessWidget {
   }
 }
 
-class _NowPlayingCard extends StatelessWidget {
+class _NowPlayingCard extends StatefulWidget {
   const _NowPlayingCard({required this.playback, required this.onAction});
 
   final MediaPlayback playback;
   final Future<void> Function(String action) onAction;
 
   @override
+  State<_NowPlayingCard> createState() => _NowPlayingCardState();
+}
+
+class _NowPlayingCardState extends State<_NowPlayingCard> {
+  String? _thumbnail;
+  Uint8List? _art;
+  MediaPlayback get playback => widget.playback;
+  Future<void> Function(String action) get onAction => widget.onAction;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final art = _decodeArt(playback.thumbnail);
+    if (_thumbnail != playback.thumbnail) {
+      _thumbnail = playback.thumbnail;
+      _art = _decodeArt(_thumbnail);
+    }
+    final art = _art;
     return Card(
       key: const ValueKey('now-playing-card'),
       child: Padding(
@@ -393,10 +401,8 @@ class _SourceBadge extends StatelessWidget {
           const SizedBox(width: 6),
           Text(
             '$source · ${playing ? 'Reproduciendo' : 'En pausa'}',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: accent,
-              fontWeight: FontWeight.w600,
-            ),
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: accent, fontWeight: FontWeight.w600),
           ),
         ],
       ),

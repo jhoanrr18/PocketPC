@@ -32,7 +32,16 @@ class AppBackgroundShell extends StatefulWidget {
   State<AppBackgroundShell> createState() => _AppBackgroundShellState();
 }
 
-class _AppBackgroundShellState extends State<AppBackgroundShell> {
+class _AppBackgroundShellState extends State<AppBackgroundShell>
+    with WidgetsBindingObserver {
+  bool _visible = true;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _visible = state == AppLifecycleState.resumed;
+    unawaited(_setVideoPlayback());
+  }
+
   VideoPlayerController? _videoController;
   String? _videoObjectUrl;
   String? _reportedImageUri;
@@ -41,6 +50,7 @@ class _AppBackgroundShellState extends State<AppBackgroundShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_configureVideo());
   }
 
@@ -116,7 +126,7 @@ class _AppBackgroundShellState extends State<AppBackgroundShell> {
       }
       await controller.setLooping(true);
       await controller.setVolume(0);
-      if (!widget.settings.accessibility.reduceMotion) {
+      if (_visible && !widget.settings.accessibility.reduceMotion) {
         await controller.play();
       }
       if (mounted && generation == _videoGeneration) setState(() {});
@@ -137,7 +147,7 @@ class _AppBackgroundShellState extends State<AppBackgroundShell> {
   Future<void> _setVideoPlayback() async {
     final controller = _videoController;
     if (controller == null || !controller.value.isInitialized) return;
-    if (widget.settings.accessibility.reduceMotion) {
+    if (!_visible || widget.settings.accessibility.reduceMotion) {
       await controller.pause();
     } else {
       await controller.play();
@@ -164,6 +174,11 @@ class _AppBackgroundShellState extends State<AppBackgroundShell> {
     }
     return Image.network(
       uri.toString(),
+      cacheWidth:
+          (MediaQuery.sizeOf(context).width *
+                  MediaQuery.devicePixelRatioOf(context))
+              .ceil()
+              .clamp(1, 1920),
       headers: {'X-Token': widget.token!},
       fit: BoxFit.cover,
       errorBuilder: (context, error, stackTrace) {
@@ -193,6 +208,7 @@ class _AppBackgroundShellState extends State<AppBackgroundShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     ++_videoGeneration;
     final controller = _videoController;
     if (controller != null) unawaited(controller.dispose());
@@ -225,7 +241,7 @@ class _AppBackgroundShellState extends State<AppBackgroundShell> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          Positioned.fill(child: background),
+          Positioned.fill(child: RepaintBoundary(child: background)),
           if (showMultimedia &&
               settings.background.blur > 0 &&
               settings.background.type != 'none')
@@ -249,8 +265,7 @@ class _AppBackgroundShellState extends State<AppBackgroundShell> {
               ),
             ),
           MediaQuery(data: mediaQuery, child: widget.child),
-          if (widget.overlay != null)
-            Positioned.fill(child: widget.overlay!),
+          if (widget.overlay != null) Positioned.fill(child: widget.overlay!),
         ],
       ),
     );

@@ -43,6 +43,19 @@ const pages: Record<string, string> = {
 export default function App() {
   const [section, select] = useState("Estilos y Colores");
   const [s, set] = useState<Settings>();
+  const [visible, setVisible] = useState(!document.hidden);
+  useEffect(() => {
+    const update = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
+  const hardware = section === "Hardware en vivo";
+  const audio = section === "Música en vivo" || !!s?.media.reactiveMargins;
+  useEffect(() => {
+    const view = !visible ? "idle" : hardware ? (audio ? "full" : "stats")
+      : audio ? "media" : "presence";
+    request("view", view).catch(fail);
+  }, [visible, hardware, audio]);
   const [stats, live] = useState<Stats | null>(null);
   const [status, show] = useState("");
   const [diag, setDiag] = useState<ConnectionError | null>(null);
@@ -135,7 +148,11 @@ export default function App() {
           bandsRef.current = event.audio_bands;
           return;
         }
-        live(event);
+        live(previous => {
+          if (previous && event && event.cpu === undefined && previous.cpu === undefined &&
+              previous.phones === event.phones) return previous;
+          return event;
+        });
         if (!event) {
           set(undefined);
           display("");
@@ -145,7 +162,8 @@ export default function App() {
             current && current.kind !== "ws" ? current : websocketDisconnected(),
           );
         } else {
-          if (event.media) setNowPlaying(event.media);
+          if (event.media) setNowPlaying(previous =>
+            previous?.available === false && event.media?.available === false ? previous : event.media!);
           if (event.media && event.media.status !== "playing")
             bandsRef.current = [];
           setDiag((current) => (current?.kind === "ws" ? null : current));
@@ -162,7 +180,7 @@ export default function App() {
       request("apps").then(list).catch(fail);
   }, [section, !!stats]);
   useEffect(() => {
-    if (!stats) {
+    if (!visible || !stats) {
       latency(undefined);
       return;
     }
@@ -176,11 +194,11 @@ export default function App() {
       }
     };
     probe();
-    const id = setInterval(probe, 3000);
+    const id = setInterval(probe, 10000);
     return () => clearInterval(id);
-  }, [!!stats]);
+  }, [!!stats, visible]);
   useEffect(() => {
-    if (!stats) return;
+    if (!visible || !hardware || stats?.cpu === undefined) return;
     sample((prev) =>
       [
         ...prev,
@@ -191,11 +209,14 @@ export default function App() {
         },
       ].slice(-30),
     );
-  }, [stats]);
+  }, [stats, hardware, visible]);
   useEffect(() => {
-    if (section !== "Hardware en vivo" || !stats) return;
+    if (!visible || !hardware || !stats) return;
     let disposed = false;
+    let running = false;
     const poll = async () => {
+      if (running) return;
+      running = true;
       try {
         const result = (await request("processes")) as Process[];
         if (disposed) return;
@@ -203,15 +224,17 @@ export default function App() {
         procsFail(null);
       } catch {
         if (!disposed) procsFail("No se pudo leer el consumo por aplicación.");
+      } finally {
+        running = false;
       }
     };
     poll();
-    const id = setInterval(poll, 3000);
+    const id = setInterval(poll, 10000);
     return () => {
       disposed = true;
       clearInterval(id);
     };
-  }, [section, !!stats]);
+  }, [hardware, visible, !!stats]);
   useEffect(() => {
     let disposed = false,
       url = "";
@@ -507,9 +530,10 @@ export default function App() {
       <ReactiveMargins
         bands={bandsRef}
         style={s?.media.marginStyle ?? "waves"}
-        enabled={!!s?.media.reactiveMargins}
+        enabled={visible && !!s?.media.reactiveMargins && nowPlaying?.status === "playing"}
       />
       <TopBar
+        version={version}
         connected={!!stats}
         phones={stats?.phones}
         qr={showQR}
@@ -522,7 +546,7 @@ export default function App() {
       <div className="layout">
         <Sidebar active={section} select={select} flags={flags} />
         <main key={section}>
-          {media && (
+          {visible && media && (
             <div
               className="wall"
               style={{ opacity: b?.opacity, filter: "blur(" + b?.blur + "px)" }}

@@ -1,4 +1,5 @@
 import asyncio
+import anyio
 import base64
 import collections
 import ctypes
@@ -52,6 +53,11 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
+if __package__:
+    from . import cactus_ai, voice
+else:
+    import cactus_ai, voice
 
 # --- Música en vivo: dependencias opcionales ---------------------------------
 # Todas son opcionales. Si alguna falta, el agente sigue funcionando y devuelve
@@ -238,6 +244,12 @@ SETTINGS = _load_settings()
 def require_token(x_token: str | None = Header(default=None, alias="X-Token")):
     if not x_token or not secrets.compare_digest(x_token, SETTINGS["token"]):
         raise HTTPException(status_code=401, detail="Token inválido o ausente")
+
+app.include_router(
+    cactus_ai.router,
+    dependencies=[Depends(require_token), Depends(cactus_ai.local_only)],
+)
+
 
 
 def _local_ipv4_addresses():
@@ -492,6 +504,18 @@ def _settings_dict(settings: AppSettings) -> dict:
     return settings.model_dump(mode="json", by_alias=True)
 
 
+def _replace_json(source: Path, destination: Path):
+    # Windows can briefly lock a newly written file before the atomic rename.
+    for attempt in range(5):
+        try:
+            source.replace(destination)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 4:
+                raise
+            time.sleep(0.025 * (2 ** attempt))
+
+
 def _write_settings_unlocked(settings: dict) -> None:
     SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = SETTINGS_PATH.with_name(
@@ -502,7 +526,7 @@ def _write_settings_unlocked(settings: dict) -> None:
             json.dumps(settings, indent=2) + "\n",
             encoding="utf-8",
         )
-        temporary_path.replace(SETTINGS_PATH)
+        _replace_json(temporary_path, SETTINGS_PATH)
     finally:
         temporary_path.unlink(missing_ok=True)
 
@@ -572,8 +596,6 @@ class SettingsConnectionManager:
             clients = list(self._clients.items())
 
         event = {"type": "settings_updated", "settings": settings}
-        if clients:
-            event.update(_collect_stats(cpu_interval=0))
 
         for client_id, (loop, queue) in clients:
             def enqueue_latest(target_queue=queue, payload=event):
@@ -637,7 +659,7 @@ def _write_apps(apps):
             json.dumps(apps, indent=2) + "\n",
             encoding="utf-8",
         )
-        temporary_path.replace(APPS_PATH)
+        _replace_json(temporary_path, APPS_PATH)
 
 
 def _resolve_launchable(path):
@@ -990,6 +1012,26 @@ def _power_status():
     return status
 
 
+class _PerformanceInfo(ctypes.Structure):
+    # PERFORMANCE_INFORMATION in psapi.h
+    _fields_ = [
+        ("cb", ctypes.c_uint32),
+        ("pages", ctypes.c_size_t * 10),
+        ("handles", ctypes.c_uint32),
+        ("processes", ctypes.c_uint32),
+        ("threads", ctypes.c_uint32),
+    ]
+
+
+def _thread_count():
+    if os.name == "nt":
+        info = _PerformanceInfo()
+        info.cb = ctypes.sizeof(info)
+        if ctypes.windll.psapi.GetPerformanceInfo(ctypes.byref(info), info.cb):
+            return info.threads
+    return sum(p.info["num_threads"] or 0 for p in psutil.process_iter(["num_threads"]))
+
+
 def _collect_stats(cpu_interval):
     ram = psutil.virtual_memory()
     disco = psutil.disk_usage(os.path.abspath(os.sep))
@@ -1001,10 +1043,7 @@ def _collect_stats(cpu_interval):
             "usada_gb": round(ram.used / (1024 ** 3), 2),
             "total_gb": round(ram.total / (1024 ** 3), 2),
         },
-        "hilos_activos": sum(
-            p.info["num_threads"] or 0
-            for p in psutil.process_iter(["num_threads"])
-        ),
+        "hilos_activos": _thread_count(),
         "disco": {
             "porcentaje": disco.percent,
             "usado_gb": round(disco.used / (1024 ** 3), 2),
@@ -1022,32 +1061,49 @@ def get_stats():
 PROCESS_SAMPLE_INTERVAL = 0.1
 
 
+_process_lock = threading.Lock()
+_process_sample = None
+_process_rows = []
+
+
+def _sample_processes():
+    snapshot = {}
+    for process in psutil.process_iter(["name", "memory_info", "cpu_times", "create_time"]):
+        info = process.info
+        memory, cpu = info["memory_info"], info["cpu_times"]
+        if memory is None or cpu is None:
+            continue
+        key = (process.pid, info["create_time"])
+        snapshot[key] = (cpu.user + cpu.system, memory.rss, info["name"])
+    return time.monotonic(), snapshot
+
+
 def _top_processes(limit=8):
-    """Procesos con mayor consumo de CPU y RAM en este instante."""
-    cpu_count = psutil.cpu_count() or 1
-    for process in psutil.process_iter(["name"]):
-        try:
-            process.cpu_percent(None)
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-    time.sleep(PROCESS_SAMPLE_INTERVAL)
-    rows = []
-    for process in psutil.process_iter(["name", "memory_info"]):
-        try:
-            info = process.info
-            memory = info.get("memory_info")
-            if memory is None:
-                continue
-            rows.append(
-                {
-                    "pid": process.pid,
-                    "name": info.get("name") or f"PID {process.pid}",
-                    "cpu": round(process.cpu_percent(None) / cpu_count, 1),
-                    "ram_mb": round(memory.rss / (1024 ** 2), 1),
-                }
-            )
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
+    """Share a sample across devices and compare CPU time over the polling interval."""
+    global _process_sample, _process_rows
+    with _process_lock:
+        if _process_sample and time.monotonic() - _process_sample[0] < 4:
+            rows = _process_rows
+        else:
+            previous = _process_sample
+            if not previous or time.monotonic() - previous[0] > 30:
+                previous = _sample_processes()
+                time.sleep(PROCESS_SAMPLE_INTERVAL)
+            current = _sample_processes()
+            interval = max(0.001, current[0] - previous[0]) * (psutil.cpu_count() or 1)
+            rows = []
+            for key, (cpu, rss, name) in current[1].items():
+                pid = key[0]
+                if pid == 0:
+                    continue
+                old_cpu = previous[1][key][0] if key in previous[1] else cpu
+                rows.append({
+                    "pid": pid,
+                    "name": name or f"PID {pid}",
+                    "cpu": round(min(100, max(0, cpu - old_cpu) * 100 / interval), 1),
+                    "ram_mb": round(rss / (1024 ** 2), 1),
+                })
+            _process_sample, _process_rows = current, rows
     by_cpu = sorted(rows, key=lambda row: row["cpu"], reverse=True)[:limit]
     by_ram = sorted(rows, key=lambda row: row["ram_mb"], reverse=True)[:limit]
     merged = {row["pid"]: row for row in by_cpu + by_ram}
@@ -1373,62 +1429,85 @@ async def websocket_stats(websocket: WebSocket):
     client_id, settings_queue = SETTINGS_CONNECTIONS.register(websocket)
     is_desktop = websocket.headers.get("x-pocketpc-client") == "desktop"
     loop = asyncio.get_running_loop()
-    last_metadata = last_stats = last_audio = 0.0
-    metadata: dict = {"available": False}
-    bands = [0.0] * MEDIA_BAND_COUNT
+    # Legacy clients never send a view and keep the original protocol.
+    view = "legacy"
     listening = False
+    metadata = {"available": False}
+    next_update = next_audio = 0.0
+    incoming = asyncio.create_task(websocket.receive())
+    changed = asyncio.create_task(settings_queue.get())
     try:
         while True:
             now = loop.time()
-            if now - last_metadata >= MEDIA_METADATA_INTERVAL:
-                metadata = await _read_media_metadata()
-                last_metadata = now
-            playing = metadata.get("status") == "playing"
-
-            # La captura FFT solo corre mientras suena música y hay clientes.
-            if playing and not listening:
-                LIVE_AUDIO.add_listener()
-                listening = True
-            elif not playing and listening:
-                LIVE_AUDIO.remove_listener()
-                listening = False
-            bands = LIVE_AUDIO.bands() if playing else [0.0] * MEDIA_BAND_COUNT
-
-            try:
-                settings_event = settings_queue.get_nowait()
-            except asyncio.QueueEmpty:
-                settings_event = None
-
-            if settings_event is not None:
-                payload = {**settings_event, **_collect_stats(0)}
+            wants_media = view in {"legacy", "full", "media"}
+            if now >= next_update and view != "idle":
+                payload = {}
+                if view in {"legacy", "full", "stats"}:
+                    payload = await asyncio.to_thread(_collect_stats, None)
                 if is_desktop:
                     payload["phones"] = SETTINGS_CONNECTIONS.phone_count()
-                payload["media"] = metadata
+                if wants_media:
+                    metadata = await _read_media_metadata()
+                    payload["media"] = metadata
                 await websocket.send_json(payload)
-                last_stats = now
-            elif now - last_stats >= 1.0:
-                payload = await asyncio.to_thread(_collect_stats, None)
+                next_update = now + (5.0 if view == "presence" else 1.0)
+
+            playing = wants_media and metadata.get("status") == "playing"
+            if playing != listening:
+                if playing:
+                    LIVE_AUDIO.add_listener()
+                else:
+                    LIVE_AUDIO.remove_listener()
+                listening = playing
+            if playing and now >= next_audio:
+                frame = {"type": "audio", "audio_bands": LIVE_AUDIO.bands()}
+                if view == "legacy":
+                    frame["media"] = metadata
+                await websocket.send_json(frame)
+                next_audio = now + MEDIA_FRAME_INTERVAL
+
+            deadline = min(next_update, next_audio) if playing else next_update
+            timeout = None if view == "idle" else max(0, deadline - loop.time())
+            done, _ = await asyncio.wait(
+                (incoming, changed), timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+            )
+            if incoming in done:
+                message = incoming.result()
+                if message["type"] == "websocket.disconnect":
+                    break
+                incoming = asyncio.create_task(websocket.receive())
+                raw = message.get("text") or ""
+                if len(raw) <= 100:
+                    try:
+                        request = json.loads(raw)
+                    except ValueError:
+                        request = None
+                    if isinstance(request, dict) and request.get("type") == "view":
+                        target = request.get("view")
+                        if target in ("idle", "presence", "stats", "media", "full") and target != view:
+                            view = target
+                            next_update = next_audio = 0.0
+            if changed in done:
+                event = dict(changed.result())
+                changed = asyncio.create_task(settings_queue.get())
+                if view in {"legacy", "stats", "full"}:
+                    event.update(await asyncio.to_thread(_collect_stats, None))
                 if is_desktop:
-                    payload["phones"] = SETTINGS_CONNECTIONS.phone_count()
-                payload["media"] = metadata
-                await websocket.send_json(payload)
-                last_stats = now
-
-            # Marco de audio en vivo: solo con música sonando, para no
-            # sobrecargar las métricas de hardware con 18 FPS.
-            if playing and now - last_audio >= MEDIA_FRAME_INTERVAL:
-                await websocket.send_json(
-                    {"type": "audio", "media": metadata, "audio_bands": bands}
-                )
-                last_audio = now
-
-            await asyncio.sleep(MEDIA_FRAME_INTERVAL if playing else 0.2)
+                    event["phones"] = SETTINGS_CONNECTIONS.phone_count()
+                if view in {"legacy", "media", "full"}:
+                    event["media"] = metadata
+                await websocket.send_json(event)
     except WebSocketDisconnect:
-        logger.info("Cliente móvil desconectado")
+        pass
     finally:
+        incoming.cancel()
+        changed.cancel()
         if listening:
             LIVE_AUDIO.remove_listener()
         SETTINGS_CONNECTIONS.unregister(client_id)
+        # Finish both pending reads even if Starlette cancels the connection.
+        with anyio.CancelScope(shield=True):
+            await asyncio.gather(incoming, changed, return_exceptions=True)
 
 
 # 2. ABRIR APLICACIONES
@@ -1630,7 +1709,6 @@ MEDIA_MIN_FREQ = 40.0
 MEDIA_MAX_FREQ = 16000.0
 # ~18 FPS con música sonando; 1 FPS en reposo (solo para actualizar el estado).
 MEDIA_FRAME_INTERVAL = 1 / 18
-MEDIA_METADATA_INTERVAL = 0.5
 _SMTC_MANAGER = None
 
 
@@ -1988,6 +2066,14 @@ async def media_control(request: MediaRequest):
     ctypes.windll.user32.keybd_event(key, 0, KEYEVENTF_KEYUP, 0)
 
     return {"mensaje": f"Acción ejecutada: {request.action}"}
+
+
+@app.post("/ai/command", dependencies=[Depends(require_token), Depends(cactus_ai.local_only)])
+async def voice_command(command: voice.VoiceCommand):
+    async def media(action):
+        return await media_control(MediaRequest(action=action))
+
+    return await voice.execute(command, _read_apps, _launch_app_path, media)
 
 
 @app.post("/action/power", dependencies=[Depends(require_token)])

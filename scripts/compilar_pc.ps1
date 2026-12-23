@@ -39,6 +39,7 @@ try {
         throw "Error en npm run build (código $LASTEXITCODE)."
     }
 
+    $packageStarted = [DateTime]::UtcNow
     & npx.cmd electron-builder --win nsis --x64 --publish never
     if ($LASTEXITCODE -ne 0) {
         throw "Error en electron-builder (código $LASTEXITCODE)."
@@ -48,17 +49,17 @@ finally {
     Pop-Location
 }
 
-# 3) Verificar / copiar instalador final a release\PocketPC-Setup.exe
-Write-Host "`n[3/3] Preparando release\PocketPC-Setup.exe..." -ForegroundColor Yellow
-New-Item -ItemType Directory -Force $releaseDir | Out-Null
-
-$fallbackInstaller = Join-Path $desktopDir 'release\installer\PocketPC-Setup.exe'
-if (-not (Test-Path $installerPath) -and (Test-Path $fallbackInstaller)) {
-    Copy-Item -Force $fallbackInstaller $installerPath
+# 3) Aceptar únicamente el instalador producido por esta ejecución.
+if (-not (Test-Path -LiteralPath $installerPath -PathType Leaf)) {
+    throw "No se generó el instalador en $installerPath."
 }
-
-if (-not (Test-Path $installerPath)) {
-    throw "No se encontró el instalador final en $installerPath."
+$installer = Get-Item -LiteralPath $installerPath
+if ($installer.Length -eq 0 -or $installer.LastWriteTimeUtc -lt $packageStarted) {
+    throw "El instalador está vacío o pertenece a una compilación anterior."
+}
+$bundled = Join-Path $releaseDir 'win-unpacked\resources\PocketPCAgent.exe'
+if ((Get-FileHash -LiteralPath $bundled).Hash -ne (Get-FileHash -LiteralPath $agentExe).Hash) {
+    throw "El agente empaquetado no coincide con la compilación actual."
 }
 
 $sizeMB = [math]::Round((Get-Item $installerPath).Length / 1MB, 2)
