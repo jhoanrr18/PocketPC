@@ -25,6 +25,7 @@ import { ConnectionSection } from "./components/ConnectionSection";
 import { GeneralSection } from "./components/GeneralSection";
 import { AdvancedSection } from "./components/AdvancedSection";
 import { NowPlayingSection } from "./components/NowPlayingSection";
+import { VoiceAssistantPage } from "./components/VoiceAssistantPage";
 import { ReactiveMargins } from "./components/ReactiveMargins";
 import {
   diagnoseConnectionError,
@@ -533,7 +534,7 @@ export default function App() {
               )}
             </div>
           )}
-          <section>
+          <section className={section === "Voz / Asistente" ? "is-voice" : undefined}>
             {diag && (
               <ErrorBanner
                 error={diag}
@@ -541,12 +542,16 @@ export default function App() {
                 onDismiss={() => setDiag(null)}
               />
             )}
-            <div className="heading">
-              <h3>{items.find((i) => i[1] === section)?.[0]}</h3>
-              <h1>{section}</h1>
-              <small>{status}</small>
-            </div>
-            {s ? (
+            {section !== "Voz / Asistente" && (
+              <div className="heading">
+                <h3>{items.find((i) => i[1] === section)?.[0]}</h3>
+                <h1>{section}</h1>
+                <small>{status}</small>
+              </div>
+            )}
+            {section === "Voz / Asistente" ? (
+              <VoiceAssistantPage />
+            ) : s ? (
               panel(s)
             ) : (
               <article>
