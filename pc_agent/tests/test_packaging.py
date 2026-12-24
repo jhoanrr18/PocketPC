@@ -16,7 +16,8 @@ class PackagingTests(unittest.TestCase):
             ):
                 data_directory = agent._data_directory()
 
-        self.assertEqual(data_directory, executable.parent)
+            # Windows runners can expose TEMP through an 8.3 alias.
+            self.assertTrue(data_directory.samefile(executable.parent))
 
 
 if __name__ == "__main__":
