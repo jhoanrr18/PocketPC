@@ -13,7 +13,21 @@ Aplicación para supervisar y controlar un PC desde un dispositivo Android.
 
 También puedes entrar siempre a la [página del Release más reciente](https://github.com/jhoanrr18/PocketPC/releases/latest) para descargar ambos archivos juntos (`PocketPC-android.apk` y `PocketPC-Setup.exe`).
 
-## Compilar instalador de Windows fácilmente
+## Cómo usar la versión 1.1.0
+
+Instala ambas aplicaciones y vincula el móvil con el QR del PC en una red de confianza. Desde **Páginas** activa los módulos y ordénalos. El móvil consulta el diseño cada 12 segundos mientras está en primer plano. El diseño se guarda en la clave `pages` de `config.json` y el catálogo compartido de atajos en `apps.json`, junto al agente.
+
+Activa **Voz IA** para habilitar las órdenes de los dispositivos vinculados. Mantén pulsado el micrófono y suéltalo para enviar la frase al PC. Cactus puede necesitar Internet para descargar el modelo la primera vez. También puedes escribir una orden. La consola PowerShell está reservada al administrador de escritorio local.
+
+Para usar USB, instala las herramientas de plataforma de Android en el PC, añade `adb` al PATH y autoriza la depuración USB en el teléfono. Usa `127.0.0.1` y el puerto del agente desde Android. Para desactivar el sondeo, añade `"usb_auto_connect": false` a `config.json` y reinicia el agente. El anclaje de red USB también permite conectar usando la IP del adaptador.
+
+## Compilar el instalador de Windows
+
+Para compilar desde el código usa Windows x64, Python 3.12, Node.js 24 con npm y Rust estable con Cargo (por ejemplo, el perfil GNU x64 de rustup). El instalador incluye el indexador de programas y Steam escrito en Rust. El PC del usuario no necesita instalar Cargo. Si el indexador falla, el agente conserva el escaneo en Python.
+
+Para Android usa Flutter 3.50.3, JDK 17 y el SDK de Android. Desde `mobile_app` ejecuta `flutter pub get`, `flutter analyze`, `flutter test` y `flutter build apk --release`. La firma de publicación requiere la clave original y su contraseña fuera del repositorio en `~/.pocketpc-signing/release.jks` y `~/.pocketpc-signing/password.txt`. Para desarrollo puedes usar `flutter run`.
+
+### Windows
 
 Desde la raíz del proyecto en PowerShell, ejecuta:
 

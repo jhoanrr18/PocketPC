@@ -16,6 +16,8 @@ import 'models/app_settings.dart';
 import 'models/pc_connection.dart';
 import 'models/process_info.dart';
 import 'models/program_info.dart';
+import 'screens/module_screen.dart';
+import 'screens/voice_chat.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/energy_screen.dart';
 import 'screens/launcher_screen.dart';
@@ -77,6 +79,11 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
     (id: 'launcher', label: 'Lanzador', icon: Icons.apps_outlined),
     (id: 'media', label: 'Multimedia', icon: Icons.music_note_outlined),
     (id: 'energy', label: 'Energía', icon: Icons.power_settings_new),
+    (id: 'steam', label: 'Steam', icon: Icons.sports_esports_outlined),
+    (id: 'obs', label: 'OBS Studio', icon: Icons.videocam_outlined),
+    (id: 'discord', label: 'Discord', icon: Icons.headset_mic_outlined),
+    (id: 'console', label: 'Agente', icon: Icons.terminal),
+    (id: 'voice', label: 'Voz IA', icon: Icons.mic_none),
     (id: 'settings', label: 'Ajustes', icon: Icons.settings_outlined),
   ];
 
@@ -116,6 +123,15 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
     final channel = _channel;
     final api = _pingApi;
     if (channel == null || api == null || _status != 'Conectado') return;
+    if (_foreground && _layoutTimer?.isActive != true) {
+      unawaited(_refreshLayout(api, channel));
+      _layoutTimer = Timer.periodic(
+        const Duration(seconds: 12),
+        (_) => unawaited(_refreshLayout(api, channel)),
+      );
+    } else if (!_foreground) {
+      _layoutTimer?.cancel();
+    }
     final stats = _selectedPage == 'dashboard' || _selectedPage == 'energy';
     final audio =
         _selectedPage == 'media' || widget.settings.media.reactiveMargins;
@@ -139,6 +155,7 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
     }
   }
 
+  Timer? _layoutTimer;
   Timer? _reconnectTimer;
   int? _pingMilliseconds;
   String? _pingError;
@@ -167,7 +184,49 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
     _syncView();
   }
 
+  List<String>? _desktopPages;
+  String? _appsVersion;
+  bool _legacyAgent = false;
+
+  Future<void> _refreshLayout(ApiService api, WebSocketChannel channel) async {
+    if (!_foreground ||
+        _legacyAgent ||
+        _status != 'Conectado' ||
+        !identical(channel, _channel)) {
+      return;
+    }
+    try {
+      final layout = await api.module('/mobile/layout');
+      if (!mounted || !identical(_channel, channel)) return;
+      final ids = layout['pages'];
+      final known = _destinations.map((d) => d.id).toSet();
+      final pages = ids is List
+          ? ids.whereType<String>().where(known.contains).toSet().toList()
+          : <String>[];
+      final version = layout['apps_version']?.toString();
+      final next = pages.isEmpty ? null : pages;
+      if (_appsVersion == version && _desktopPages?.join() == next?.join()) {
+        return;
+      }
+      setState(() {
+        _desktopPages = next;
+        _appsVersion = version;
+        if (!_visiblePages().contains(_selectedPage)) {
+          _selectedPage = _visiblePages().first;
+        }
+      });
+      _syncView();
+    } on ApiException catch (e) {
+      if (identical(_channel, channel) && e.message == 'Not Found') {
+        _legacyAgent = true;
+      }
+    } on FormatException {
+      // Keep the last valid layout until the next ping.
+    }
+  }
+
   List<String> _visiblePages() {
+    if (_desktopPages != null) return _desktopPages!;
     final pages = widget.settings.pages
         .where((page) => page != 'settings')
         .toList();
@@ -432,12 +491,19 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
     _pingError = null;
     _resetMedia();
     final previous = _channel;
+    _layoutTimer?.cancel();
     _channel = null;
     await previous?.sink.close();
     if (!mounted) return;
 
     setState(() {
       _connecting = true;
+      _desktopPages = null;
+      _appsVersion = null;
+      _legacyAgent = false;
+      if (!_visiblePages().contains(_selectedPage)) {
+        _selectedPage = _visiblePages().first;
+      }
       _status = 'Conectando...';
       _connectionError = null;
     });
@@ -463,7 +529,7 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
         ),
         token,
       );
-      await channel.ready.timeout(const Duration(seconds: 6));
+      await channel.ready.timeout(ApiService.connectionTimeout);
     } catch (error) {
       _failConnection(_connectionErrorMessage(error, server.port));
       return;
@@ -524,9 +590,9 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
         text.contains('tardó demasiado') ||
         text.contains('timeout') ||
         text.contains('timed out')) {
-      return 'La conexión tardó demasiado (puerto $port bloqueado). '
-          'Verifica que el Wi-Fi del PC esté como red privada y que el '
-          'Firewall permita el puerto $port.';
+      return 'El PC no respondió a tiempo en el puerto $port. '
+          'Comprueba que el agente esté abierto y ambos dispositivos estén '
+          'en la misma red. Si cambió la IP, vuelve a escanear el QR.';
     }
     if (text.contains('token') ||
         text.contains('401') ||
@@ -579,6 +645,7 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
     _pingError = null;
     _resetMedia();
     final channel = _channel;
+    _layoutTimer?.cancel();
     _channel = null;
     await channel?.sink.close();
     await _storage.clearConnection();
@@ -750,6 +817,7 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _layoutTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _pingTimer?.cancel();
     _reconnectTimer?.cancel();
@@ -773,7 +841,19 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
         widgets: widget.settings.widgets,
         loadProcesses: dashboard ? _loadProcesses : null,
       ),
+      for (final id in ['steam', 'obs', 'discord', 'console'])
+        id: ModuleScreen(
+          id: id,
+          api: _requireApi,
+          active: _foreground && _selectedPage == id && _status == 'Conectado',
+        ),
+      'voice': VoiceChat(
+        api: _requireApi,
+        active:
+            _foreground && _selectedPage == 'voice' && _status == 'Conectado',
+      ),
       'launcher': LauncherScreen(
+        version: _appsVersion,
         loadApps: _loadApps,
         loadPrograms: _loadPrograms,
         browse: _browsePrograms,
@@ -868,14 +948,35 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
           : null,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final wideLayout = constraints.maxWidth >= 600;
+          final wideLayout =
+              constraints.maxWidth >= 600 && visibleDestinations.length > 1;
           return Scaffold(
             backgroundColor: Colors.transparent,
-            appBar: AppBar(title: const Text('Pocket PC')),
+            appBar: AppBar(
+              title: const Text('Pocket PC'),
+              actions: [
+                if (!_visiblePages().contains('settings'))
+                  IconButton(
+                    tooltip: 'Conexión y ajustes',
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => Scaffold(
+                            appBar: AppBar(title: const Text('Ajustes')),
+                            body: screensByPage['settings']!,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ),
             body: wideLayout
                 ? Row(
                     children: [
                       NavigationRail(
+                        scrollable: true,
                         selectedIndex: selectedIndex,
                         labelType: NavigationRailLabelType.all,
                         onDestinationSelected: (index) {
@@ -903,8 +1004,58 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
                     ],
                   )
                 : IndexedStack(index: selectedIndex, children: screens),
-            bottomNavigationBar: wideLayout
+            bottomNavigationBar: wideLayout || visibleDestinations.length == 1
                 ? null
+                : visibleDestinations.length > 5
+                ? Material(
+                    color: Theme.of(context).colorScheme.surface,
+                    child: SafeArea(
+                      top: false,
+                      child: SizedBox(
+                        height: 74,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          children: [
+                            for (final d in visibleDestinations)
+                              SizedBox(
+                                width: 96,
+                                child: TextButton(
+                                  onPressed: () => _selectPage(d.id),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: _selectedPage == d.id
+                                              ? Theme.of(context)
+                                                    .colorScheme
+                                                    .secondaryContainer
+                                              : null,
+                                          borderRadius: BorderRadius.circular(
+                                            20,
+                                          ),
+                                        ),
+                                        child: Icon(d.icon),
+                                      ),
+                                      Text(
+                                        d.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
                 : NavigationBar(
                     selectedIndex: selectedIndex,
                     onDestinationSelected: (index) {

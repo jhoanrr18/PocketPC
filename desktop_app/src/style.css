@@ -42,7 +42,9 @@ header strong {
   height: 34px;
   object-fit: contain;
   flex-shrink: 0;
-  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent) 35%, transparent));
+  filter: drop-shadow(
+    0 0 8px color-mix(in srgb, var(--accent) 35%, transparent)
+  );
 }
 .sidebar-brand {
   display: flex;
@@ -380,7 +382,9 @@ dialog::backdrop {
   background: #0006;
   padding: 10px 12px;
   border-radius: 8px;
-  font: 13px Consolas, monospace;
+  font:
+    13px Consolas,
+    monospace;
   overflow-wrap: anywhere;
   margin-bottom: 12px;
 }
@@ -435,7 +439,9 @@ dialog::backdrop {
 .card:hover {
   transform: translateY(-2px);
   border-color: var(--accent);
-  box-shadow: 0 10px 26px #0008, 0 0 0 1px var(--tint);
+  box-shadow:
+    0 10px 26px #0008,
+    0 0 0 1px var(--tint);
 }
 .page-card.is-off {
   opacity: 0.5;
@@ -541,7 +547,9 @@ dialog::backdrop {
   gap: 8px;
 }
 .path-field input {
-  font: 14px Consolas, monospace;
+  font:
+    14px Consolas,
+    monospace;
 }
 .browse-btn {
   display: inline-flex;
@@ -667,7 +675,9 @@ dialog::backdrop {
   flex: none;
   min-width: 58px;
   text-align: right;
-  font: 600 13px Consolas, monospace;
+  font:
+    600 13px Consolas,
+    monospace;
   color: var(--accent);
 }
 .preset-grid {
@@ -706,7 +716,9 @@ dialog::backdrop {
   width: 100%;
   height: 44px;
   border-radius: 11px;
-  box-shadow: inset 0 0 0 1px #ffffff22, 0 4px 14px #0006;
+  box-shadow:
+    inset 0 0 0 1px #ffffff22,
+    0 4px 14px #0006;
 }
 .preset-check {
   position: absolute;
@@ -741,7 +753,9 @@ dialog::backdrop {
   width: 100%;
   height: 52px;
   border-radius: 12px;
-  box-shadow: inset 0 0 0 1px #ffffff26, 0 6px 18px #0007;
+  box-shadow:
+    inset 0 0 0 1px #ffffff26,
+    0 6px 18px #0007;
 }
 .theme-dots {
   display: flex;
@@ -855,7 +869,9 @@ dialog::backdrop {
   border-radius: 30px;
   border: 1px solid var(--line);
   background: var(--line);
-  font: 600 13px Consolas, monospace;
+  font:
+    600 13px Consolas,
+    monospace;
   color: var(--ink);
   cursor: default;
   transition:
@@ -962,7 +978,9 @@ dialog::backdrop {
 }
 .donut-text {
   fill: var(--ink);
-  font: 700 19px Consolas, monospace;
+  font:
+    700 19px Consolas,
+    monospace;
   text-anchor: middle;
 }
 .chart-bars {
@@ -982,7 +1000,9 @@ dialog::backdrop {
   height: 100%;
 }
 .bar-col b {
-  font: 600 13px Consolas, monospace;
+  font:
+    600 13px Consolas,
+    monospace;
 }
 .bar-col small {
   margin: 0;
@@ -1086,7 +1106,9 @@ dialog::backdrop {
 }
 .gauge-text {
   fill: var(--ink);
-  font: 700 22px Consolas, monospace;
+  font:
+    700 22px Consolas,
+    monospace;
   text-anchor: middle;
 }
 .threads-note {
@@ -1130,7 +1152,9 @@ dialog::backdrop {
 .proc-cpu,
 .proc-ram {
   text-align: right;
-  font: 600 12.5px Consolas, monospace;
+  font:
+    600 12.5px Consolas,
+    monospace;
   color: var(--accent);
 }
 .proc-bar {
@@ -1179,7 +1203,9 @@ dialog::backdrop {
 .status-card:hover {
   transform: translateY(-2px);
   border-color: var(--accent);
-  box-shadow: 0 10px 26px #0008, 0 0 0 1px var(--tint);
+  box-shadow:
+    0 10px 26px #0008,
+    0 0 0 1px var(--tint);
 }
 .status-card.ok {
   border-color: color-mix(in srgb, var(--button) 45%, var(--line));
@@ -1259,7 +1285,9 @@ dialog::backdrop {
   border-radius: 14px;
   background: #05080f;
   padding: 12px 14px;
-  font: 12.5px Consolas, monospace;
+  font:
+    12.5px Consolas,
+    monospace;
 }
 .log-line {
   display: grid;
@@ -1397,7 +1425,9 @@ dialog::backdrop {
   opacity: 0.64;
 }
 .path-note {
-  font: 12px Consolas, monospace;
+  font:
+    12px Consolas,
+    monospace;
   opacity: 0.6;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1735,7 +1765,9 @@ dialog::backdrop {
   opacity: 0.6;
 }
 .conn-val {
-  font: 13.5px Consolas, monospace;
+  font:
+    13.5px Consolas,
+    monospace;
   word-break: break-all;
 }
 .conn-actions {
@@ -1760,7 +1792,9 @@ dialog::backdrop {
   opacity: 0.84;
 }
 .conn-guide code {
-  font: 12.5px Consolas, monospace;
+  font:
+    12.5px Consolas,
+    monospace;
   padding: 1px 6px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--ink) 12%, transparent);
@@ -1824,7 +1858,9 @@ dialog::backdrop {
   gap: 8px;
 }
 .token-value {
-  font: 13px Consolas, monospace;
+  font:
+    13px Consolas,
+    monospace;
   padding: 7px 11px;
   border-radius: 10px;
   border: 1px solid var(--line);
@@ -1841,7 +1877,9 @@ dialog::backdrop {
 }
 .port-field input {
   width: 96px;
-  font: 13.5px Consolas, monospace;
+  font:
+    13.5px Consolas,
+    monospace;
 }
 .danger-btn {
   display: inline-flex;
@@ -1895,7 +1933,9 @@ dialog::backdrop {
   overflow: hidden;
   color: var(--accent);
   background: var(--tint);
-  box-shadow: 0 0 24px var(--tint), inset 0 0 0 1px var(--line);
+  box-shadow:
+    0 0 24px var(--tint),
+    inset 0 0 0 1px var(--line);
 }
 .now-art img {
   width: 100%;
@@ -1936,7 +1976,9 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   gap: 12px;
-  font: 600 12.5px Consolas, monospace;
+  font:
+    600 12.5px Consolas,
+    monospace;
   opacity: 0.85;
   margin-bottom: 18px;
 }
@@ -2018,3 +2060,454 @@ dialog::backdrop {
   animation: spin 4s linear infinite;
 }
 
+/* Consistent contrast on images, animated wallpapers and light presets. */
+:root {
+  --surface-card: rgba(8, 19, 34, 0.84);
+  --surface-card-elevated: rgba(12, 26, 46, 0.9);
+  --surface-border: 1px solid rgba(255, 255, 255, 0.12);
+  --secondary-text: #b8c7dc;
+}
+.layout {
+  grid-template-columns: 288px minmax(0, 1fr);
+}
+main,
+main section,
+main
+  :is(
+    button,
+    input,
+    select,
+    article,
+    details,
+    .card-body,
+    .access-control,
+    .form-field,
+    .port-field,
+    .token-field,
+    .access-card,
+    .access-body,
+    .command-line
+  ) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+main section {
+  max-width: 970px;
+}
+main
+  :is(
+    article:not(.preview, .va-card),
+    .heading,
+    .status-card,
+    .card,
+    .access-card,
+    .deal-card,
+    .picker,
+    .game-row,
+    .friend-row,
+    .account-row,
+    .shortcut-config,
+    .log-panel
+  ) {
+  --ink: #f5f8ff;
+  --line: rgba(255, 255, 255, 0.16);
+  --tint: rgba(112, 218, 255, 0.12);
+  color: var(--ink);
+  background: var(--surface-card);
+  border: var(--surface-border);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+main
+  :is(
+    .status-card,
+    .card,
+    .access-card,
+    .deal-card,
+    .picker,
+    .game-row,
+    .friend-row,
+    .account-row,
+    .log-panel
+  ) {
+  background: var(--surface-card-elevated);
+}
+main :is(.card, .deal-card, .access-card):hover {
+  border-color: #70daff80;
+}
+main
+  section
+  :is(
+    .hint,
+    .empty,
+    .status-label,
+    .status-hint,
+    .access-body small,
+    .card-body small,
+    small,
+    .conn-key,
+    .path-note,
+    .now-artist,
+    .deal-original,
+    .chart-legend span,
+    .obs-state,
+    .log-time,
+    .friend-info small,
+    .form-field,
+    .account-row small,
+    .chart-gauge small,
+    .chart-donut small,
+    .bar-col small
+  ) {
+  color: var(--secondary-text);
+  opacity: 1;
+}
+main
+  :is(article, dialog)
+  input:not([type="checkbox"], [type="range"], [type="color"], [type="radio"]) {
+  background: #071424;
+  color: #f5f8ff;
+}
+main input::placeholder {
+  color: var(--secondary-text);
+  opacity: 1;
+}
+main
+  :is(
+    .access-control,
+    .access-card,
+    .token-field,
+    .port-field,
+    .quick-actions,
+    .integration-head,
+    .form-grid,
+    .card-actions,
+    .conn-actions,
+    .conn-counter,
+    .chart-legend,
+    .row,
+    .dialog-actions,
+    .segmented,
+    .now-head,
+    .heading,
+    .path-field,
+    .command-line,
+    .scene-grid
+  ) {
+  flex-wrap: wrap;
+}
+main
+  :is(
+    .token-value,
+    .conn-val,
+    .path-note,
+    .access-body small,
+    .card-body small
+  ) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+main .token-value {
+  flex: 1 1 165px;
+  min-width: 0;
+  max-width: 100%;
+}
+main .access-control {
+  flex: 0 1 auto;
+}
+main .access-control input {
+  max-width: 100%;
+}
+main .access-body {
+  flex: 1 1 155px;
+}
+main .access-card.is-stacked .access-body {
+  flex-basis: auto;
+}
+main .access-card:has(.token-field) {
+  align-items: stretch;
+  flex-wrap: wrap;
+}
+main .access-card:has(.token-field) .access-control {
+  flex-basis: 100%;
+}
+.token-field {
+  position: relative;
+  width: 100%;
+}
+.copy-toast {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  background: #00f5d4;
+  color: #071424;
+  font-weight: 700;
+  padding: 6px 14px;
+  border-radius: 10px;
+  z-index: 1;
+}
+main .picker {
+  width: min(560px, 90vw);
+  max-height: 78vh;
+  overflow: auto;
+  color: #f5f8ff;
+}
+.picker input {
+  width: 100%;
+  margin: 10px 0;
+}
+.pick-row {
+  width: 100%;
+  margin-top: 8px;
+  text-align: left;
+  gap: 14px;
+}
+.pick-row small {
+  display: block;
+  margin-top: 4px;
+}
+.page-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+.page-list .card {
+  flex-wrap: wrap;
+}
+.page-list .card-body {
+  flex-basis: 135px;
+}
+.page-list .card-actions {
+  margin-left: auto;
+}
+.shortcut-form {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 14px;
+  margin-top: 12px;
+}
+.shortcut-form label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--secondary-text);
+  font-size: 14px;
+}
+.shortcut-form .wide {
+  grid-column: 1/-1;
+}
+.shortcut-form .quick-actions {
+  margin: 0;
+}
+.shortcut-swatch {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  padding: 0;
+}
+.shortcut-swatch[aria-pressed="true"] {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.shortcut-avatar {
+  color: white;
+}
+.gauge-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  width: 100%;
+}
+.gauge-grid .chart-gauge svg {
+  display: block;
+  width: 100%;
+  max-width: 190px;
+}
+main .chart-legend {
+  justify-content: center;
+}
+main .chart-svg svg {
+  overflow: visible;
+}
+main .steam-cover {
+  width: 94px;
+  aspect-ratio: 460/215;
+  object-fit: cover;
+  border-radius: 7px;
+}
+main .deal-card {
+  display: block;
+  text-decoration: none;
+}
+main .deal-card:hover strong {
+  text-decoration: underline;
+}
+main summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 5px 0;
+}
+main details[open] summary {
+  margin-bottom: 12px;
+}
+main .shortcut-config {
+  padding: 12px 18px;
+}
+.music-links {
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+.link-steam {
+  margin: 12px 0 18px;
+  color: #d8eaff;
+  background: var(--surface-card);
+}
+.command-output {
+  background: #040d19;
+  border: var(--surface-border);
+  padding: 14px;
+  min-height: 130px;
+  max-height: 285px;
+  border-radius: 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font:
+    14px/1.55 Consolas,
+    monospace;
+  color: #d5f9ef;
+}
+.command-line {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.command-line input {
+  flex: 1 1 180px;
+  font-family: Consolas, monospace;
+}
+@media (max-width: 1020px) {
+  header {
+    padding: 0 12px;
+    gap: 8px;
+    font-size: 13px;
+  }
+  header strong {
+    font-size: 16px;
+  }
+  header .pill,
+  header button {
+    padding: 8px;
+  }
+  .layout {
+    grid-template-columns: 216px minmax(0, 1fr);
+  }
+  .wall {
+    left: 216px;
+  }
+  main section {
+    padding: 18px;
+  }
+  main article {
+    padding: 16px;
+  }
+  main .access-control {
+    flex-wrap: wrap;
+  }
+  main :is(.form-grid, .conn-grid, .access-grid, .card-grid, .obs-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  main .access-card .access-control:has(.segmented, .port-field) {
+    flex-basis: 100%;
+  }
+  main .chart-donuts {
+    gap: 12px;
+  }
+  main .status-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .access-control .segmented {
+    max-width: 100%;
+  }
+}
+@media (max-width: 880px) {
+  header > span,
+  .sidebar-brand small {
+    display: none;
+  }
+  main :is(.access-card, .status-card) {
+    padding: 12px;
+  }
+  .nav {
+    padding: 9px 5px;
+  }
+  main .access-card .access-control:has(input:not([type="checkbox"])) {
+    flex-basis: 100%;
+  }
+}
+main .access-card.is-stacked {
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+main .access-card.is-stacked .access-control {
+  flex: 0 1 auto;
+  width: 100%;
+  margin: 0;
+}
+main .access-card.is-stacked .segmented {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  width: 100%;
+}
+main .access-card.is-stacked .segmented button {
+  flex: 1 1 110px;
+  justify-content: center;
+}
+main .conn-guide,
+main .access-card small,
+main .access-card .hint,
+main .status-hint {
+  opacity: 1;
+  color: var(--secondary-text);
+}
+
+.compact-route {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.compact-route button:first-child {
+  border-color: transparent;
+  padding-left: 0;
+  font-weight: 600;
+}
+main .shortcut-config .hint {
+  margin-top: 12px;
+}
+main
+  :is(
+    .deal-final,
+    .chart-tab.is-active,
+    .log-message,
+    .status-label,
+    .card-icon,
+    .conn-guide code,
+    .status-card .status-hint,
+    .access-card .access-body small,
+    .account-row small,
+    .friend-info small,
+    .now-artist,
+    .path-note,
+    .script-info small
+  ) {
+  opacity: 1;
+  color: var(--secondary-text);
+}
+main .chart-tab.is-active {
+  box-shadow: inset 0 -2px #70daff;
+}

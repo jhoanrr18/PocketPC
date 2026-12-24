@@ -9,6 +9,7 @@ import 'add_app_sheet.dart';
 
 class LauncherScreen extends StatefulWidget {
   const LauncherScreen({
+    this.version,
     required this.loadApps,
     required this.loadPrograms,
     required this.browse,
@@ -25,6 +26,7 @@ class LauncherScreen extends StatefulWidget {
   final Future<void> Function(String id) openApp;
   final Future<void> Function(String name, String path, String type) addApp;
   final Future<void> Function(String id) deleteApp;
+  final String? version;
   final String connectionStatus;
 
   @override
@@ -49,7 +51,10 @@ class _LauncherScreenState extends State<LauncherScreen> {
   @override
   void didUpdateWidget(covariant LauncherScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.connectionStatus != widget.connectionStatus) _refresh();
+    if (oldWidget.connectionStatus != widget.connectionStatus ||
+        oldWidget.version != widget.version) {
+      _refresh();
+    }
   }
 
   @override
@@ -183,9 +188,7 @@ class _LauncherScreenState extends State<LauncherScreen> {
     pathController.dispose();
     if (shouldSave != true) return;
     if (name.isEmpty || path.isEmpty) {
-      setState(
-        () => _error = 'Indica un nombre y una ruta válida.',
-      );
+      setState(() => _error = 'Indica un nombre y una ruta válida.');
       return;
     }
     try {

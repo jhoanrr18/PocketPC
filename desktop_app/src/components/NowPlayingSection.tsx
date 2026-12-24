@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { request } from "../api/client";
+import { useEffect, useRef, useState } from "react";
 import {
   AudioLines,
   MonitorPlay,
@@ -25,9 +26,12 @@ const styleOptions: [MarginStyle, string, typeof Waves][] = [
 function imageSource(thumbnail?: string | null) {
   if (!thumbnail) return "";
   if (thumbnail.startsWith("/9j")) return "data:image/jpeg;base64," + thumbnail;
-  if (thumbnail.startsWith("iVBOR")) return "data:image/png;base64," + thumbnail;
-  if (thumbnail.startsWith("UklGR")) return "data:image/webp;base64," + thumbnail;
-  if (thumbnail.startsWith("R0lGO")) return "data:image/gif;base64," + thumbnail;
+  if (thumbnail.startsWith("iVBOR"))
+    return "data:image/png;base64," + thumbnail;
+  if (thumbnail.startsWith("UklGR"))
+    return "data:image/webp;base64," + thumbnail;
+  if (thumbnail.startsWith("R0lGO"))
+    return "data:image/gif;base64," + thumbnail;
   return "";
 }
 
@@ -81,6 +85,15 @@ export function NowPlayingSection({
   onChange: (patch: Partial<Settings["media"]>) => void;
   onAction: (action: string) => void;
 }) {
+  const [issue, setIssue] = useState("");
+  async function openMusic(provider: string) {
+    setIssue("");
+    try {
+      await request("musicApp", provider);
+    } catch {
+      setIssue("No se pudo abrir la aplicación. Comprueba que esté instalada.");
+    }
+  }
   const available = !!media?.available && !!media?.title;
   const playing = media?.status === "playing";
   const art = imageSource(media?.thumbnail);
@@ -91,6 +104,16 @@ export function NowPlayingSection({
   return (
     <>
       <article className="now-playing">
+        <details className="music-links">
+          <summary>Conectar con Spotify / App de música</summary>
+          <div className="quick-actions">
+            <button onClick={() => openMusic("spotify")}>Abrir Spotify</button>
+            <button onClick={() => openMusic("youtube")}>
+              Abrir YouTube Music
+            </button>
+          </div>
+          {issue && <p role="alert">{issue}</p>}
+        </details>
         <div className="now-head">
           <div className="now-art" aria-hidden>
             {art ? (
@@ -157,7 +180,9 @@ export function NowPlayingSection({
       <article>
         <div className="integration-head">
           <span
-            className={"integration-dot " + (settings.reactiveMargins ? "on" : "off")}
+            className={
+              "integration-dot " + (settings.reactiveMargins ? "on" : "off")
+            }
           />
           <h2>Efectos en los márgenes al ritmo de la música</h2>
         </div>
@@ -173,16 +198,22 @@ export function NowPlayingSection({
             type="checkbox"
             role="switch"
             checked={settings.reactiveMargins}
-            onChange={() => onChange({ reactiveMargins: !settings.reactiveMargins })}
+            onChange={() =>
+              onChange({ reactiveMargins: !settings.reactiveMargins })
+            }
           />
         </label>
         <div className="chart-switch margin-styles">
           {styleOptions.map(([id, label, Icon]) => (
             <button
               key={id}
-              className={"chart-tab" + (id === settings.marginStyle ? " is-active" : "")}
+              className={
+                "chart-tab" + (id === settings.marginStyle ? " is-active" : "")
+              }
               aria-current={id === settings.marginStyle}
-              onClick={() => onChange({ marginStyle: id, reactiveMargins: true })}
+              onClick={() =>
+                onChange({ marginStyle: id, reactiveMargins: true })
+              }
             >
               <Icon size={16} /> {label}
             </button>
@@ -194,7 +225,9 @@ export function NowPlayingSection({
             type="checkbox"
             role="switch"
             checked={settings.showNowPlaying}
-            onChange={() => onChange({ showNowPlaying: !settings.showNowPlaying })}
+            onChange={() =>
+              onChange({ showNowPlaying: !settings.showNowPlaying })
+            }
           />
         </label>
         <small className="threads-note">

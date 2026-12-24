@@ -94,7 +94,9 @@ export function AgentConsoleSection({
 
   useEffect(() => {
     loadLogs();
-    const id = setInterval(() => { if (!document.hidden) void loadLogs(); }, 4000);
+    const id = setInterval(() => {
+      if (!document.hidden) void loadLogs();
+    }, 4000);
     return () => clearInterval(id);
   }, []);
 
@@ -174,6 +176,7 @@ export function AgentConsoleSection({
         </p>
       </article>
 
+      <PowerShellPanel />
       <div className="status-grid">
         <StatusCard
           icon={<Server size={19} />}
@@ -243,7 +246,9 @@ export function AgentConsoleSection({
             <Power size={16} /> Reiniciar agente
           </button>
         </div>
-        {(probe || status) && <p className="hint action-feedback">{probe || status}</p>}
+        {(probe || status) && (
+          <p className="hint action-feedback">{probe || status}</p>
+        )}
       </article>
 
       <article>
@@ -311,11 +316,81 @@ export function AgentConsoleSection({
             ))}
           </div>
         ) : (
-          <p className="empty">
-            No hay scripts en pc_agent/scripts todavía.
-          </p>
+          <p className="empty">No hay scripts en pc_agent/scripts todavía.</p>
         )}
       </article>
     </>
+  );
+}
+
+function PowerShellPanel() {
+  const [command, setCommand] = useState("");
+  const [output, setOutput] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function run() {
+    const text = command.trim();
+    if (!text || busy) return;
+    setBusy(true);
+    let result = "";
+    try {
+      const r = await request("powershell", text);
+      result =
+        typeof r === "string"
+          ? r
+          : [r?.output ?? r?.stdout, r?.stderr, r?.error]
+              .filter(Boolean)
+              .join("\n") || "Sin salida.";
+      setCommand("");
+    } catch (e) {
+      result =
+        String(e).split("Error: ").pop() || "No se pudo ejecutar la orden.";
+    } finally {
+      setBusy(false);
+      setOutput((old) =>
+        (old + "\nPS> " + text + "\n" + result + "\n").slice(-65536),
+      );
+    }
+  }
+  return (
+    <article>
+      <details>
+        <summary>Consola PowerShell</summary>
+        <pre
+          className="command-output"
+          role="log"
+          ref={(node) => {
+            if (node) node.scrollTop = node.scrollHeight;
+          }}
+        >
+          {output || "PS>"}
+        </pre>
+        <form
+          className="command-line"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run();
+          }}
+        >
+          <input
+            aria-label="Comando PowerShell"
+            placeholder="Escribe un comando"
+            maxLength={4096}
+            value={command}
+            onChange={(e) => setCommand(e.target.value)}
+            disabled={busy}
+          />
+          <button
+            type="submit"
+            className="primary"
+            disabled={busy || !command.trim()}
+          >
+            {busy ? "Ejecutando…" : "Ejecutar"}
+          </button>
+          <button type="button" disabled={busy} onClick={() => setOutput("")}>
+            Limpiar
+          </button>
+        </form>
+      </details>
+    </article>
   );
 }

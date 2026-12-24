@@ -35,6 +35,7 @@ export function AppShortcutField({
 }) {
   const [name, setName] = useState(defaultName);
   const [path, setPath] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const related = apps.filter((app) =>
     app.name.toLowerCase().includes(match.toLowerCase()),
@@ -53,83 +54,95 @@ export function AppShortcutField({
   }
 
   return (
-    <article>
-      <h2>Acceso directo (.exe)</h2>
-      <p className="hint">
-        Añade el ejecutable de {title} para abrirlo desde el teléfono con un
-        toque.
-      </p>
-      {related.length > 0 && (
-        <div className="card-grid shortcuts-grid">
-          {related.map((app) => (
-            <div className="card shortcut-card" key={app.id ?? app.name}>
-              <span
-                className="shortcut-avatar"
-                style={{ background: `hsl(${hue(app.name)} 65% 45%)` }}
-              >
-                {app.name.slice(0, 1).toUpperCase()}
-              </span>
-              <div className="card-body">
-                <strong>{app.name}</strong>
-                <small title={app.path}>{shortPath(app.path)}</small>
-              </div>
-              <div className="card-actions">
-                <button
-                  className="icon-btn"
-                  aria-label="Abrir"
-                  title="Probar / ejecutar"
-                  onClick={() => onRun(app.id!)}
-                >
-                  <Play size={16} />
-                </button>
-                <button
-                  className="icon-btn danger"
-                  aria-label="Eliminar"
-                  title="Eliminar atajo"
-                  onClick={() => onDelete(app.id!)}
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-      <form className="form-grid" onSubmit={submit}>
-        <label className="form-field">
-          Nombre del botón
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={defaultName}
-            required
-          />
-        </label>
-        <label className="form-field">
-          Ruta del programa (.exe)
-          <div className="path-field">
-            <input
-              value={path}
-              onChange={(e) => setPath(e.target.value)}
-              placeholder="C:\\Program Files\\...\\app.exe"
-              required
-            />
-            <button
-              type="button"
-              className="browse-btn"
-              onClick={async () => {
-                const picked = await onBrowse();
-                if (picked) setPath(picked);
-              }}
-            >
-              <FolderOpen size={16} /> Examinar…
-            </button>
-          </div>
-        </label>
-        <button className="primary add-btn" disabled={busy}>
-          <Plus size={16} /> {busy ? "Agregando…" : "Agregar acceso directo"}
+    <article className="shortcut-config">
+      <div className="compact-route">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          Configurar ruta del ejecutable
         </button>
-      </form>
+        <button
+          type="button"
+          onClick={async () => {
+            const picked = await onBrowse();
+            if (picked) {
+              setPath(picked);
+              setExpanded(true);
+            }
+          }}
+        >
+          <FolderOpen size={16} /> Examinar...
+        </button>
+      </div>
+      {expanded && (
+        <>
+          <p className="hint">{title} · acceso desde el teléfono</p>
+          {related.length > 0 && (
+            <div className="card-grid shortcuts-grid">
+              {related.map((app) => (
+                <div className="card shortcut-card" key={app.id ?? app.name}>
+                  <span
+                    className="shortcut-avatar"
+                    style={{ background: `hsl(${hue(app.name)} 65% 45%)` }}
+                  >
+                    {app.name.slice(0, 1).toUpperCase()}
+                  </span>
+                  <div className="card-body">
+                    <strong>{app.name}</strong>
+                    <small title={app.path}>{shortPath(app.path)}</small>
+                  </div>
+                  <div className="card-actions">
+                    <button
+                      className="icon-btn"
+                      aria-label="Abrir"
+                      title="Probar / ejecutar"
+                      onClick={() => onRun(app.id!)}
+                    >
+                      <Play size={16} />
+                    </button>
+                    <button
+                      className="icon-btn danger"
+                      aria-label="Eliminar"
+                      title="Eliminar atajo"
+                      onClick={() => onDelete(app.id!)}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <form className="form-grid" onSubmit={submit}>
+            <label className="form-field">
+              Nombre del botón
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={defaultName}
+                required
+              />
+            </label>
+            <label className="form-field">
+              Ruta del programa (.exe)
+              <div className="path-field">
+                <input
+                  value={path}
+                  onChange={(e) => setPath(e.target.value)}
+                  placeholder="C:\\Program Files\\...\\app.exe"
+                  required
+                />
+              </div>
+            </label>
+            <button className="primary add-btn" disabled={busy}>
+              <Plus size={16} />{" "}
+              {busy ? "Agregando…" : "Agregar acceso directo"}
+            </button>
+          </form>
+        </>
+      )}
     </article>
   );
 }

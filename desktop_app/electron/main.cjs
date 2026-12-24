@@ -12,7 +12,9 @@ const {
 const path = require("node:path");
 const fs = require("node:fs");
 const WebSocket = require("ws");
+const { pageLayout, editShortcut } = require("./catalog.cjs");
 let win, socket, retry, credentials, agent, agentLaunchPromise, tray;
+const startup = Promise.withResolvers();
 const APP_ICON_PATH = path.join(__dirname, "icon.png");
 function appIcon() {
   if (fs.existsSync(APP_ICON_PATH)) {
@@ -79,6 +81,10 @@ function activeConfigPath() {
   }
   const local = path.join(agentDirectory(), "config.json");
   if (fs.existsSync(local)) return local;
+  if (!app.isPackaged) {
+    const dev = path.resolve(app.getAppPath(),"../pc_agent/config.json");
+    if (fs.existsSync(dev)) return dev;
+  }
   return null;
 }
 function trayIcon() {
@@ -188,7 +194,8 @@ async function launchAgent() {
       });
       agent.unref();
     }
-    for (let i = 0; i < 80; i++) {
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 250));
       if (!fs.existsSync(file)) {
         if (!agent) break;
@@ -243,7 +250,7 @@ function connect() {
     "ws://127.0.0.1:" + credentials.port + "/ws/stats",
     {
       headers: { "X-Token": credentials.token, "X-PocketPC-Client": "desktop" },
-      handshakeTimeout: 5000,
+      handshakeTimeout: 15000,
     },
   ));
   ws.on("error", () => ws.terminate());
@@ -284,6 +291,9 @@ const routes = {
   upload: ["POST", "/settings/background"],
   remove: ["DELETE", "/settings/background"],
   apps: ["GET", "/apps"],
+  editShortcut: ["GET", "/apps"],
+  programs: ["GET", "/programs"],
+  powershell: ["POST", "/console/powershell"],
   processes: ["GET", "/processes"],
   add: ["POST", "/apps"],
   discord: ["GET", "/integrations/discord"],
@@ -306,10 +316,13 @@ ipcMain.handle("request", async (e, key, value) => {
     sendView();
     return;
   }
+  if (key === "settings" || key === "security") await startup.promise;
   if (key === "bundled") return hasBundledAgent();
   if (key === "launch" && app.isPackaged) return launchAgent();
   if (key === "retry") {
+    await startup.promise;
     loadCredentials();
+    if (hasBundledAgent() && !(await pingCredentials(credentials))) return launchAgent();
     connect();
     return true;
   }
@@ -413,12 +426,22 @@ ipcMain.handle("request", async (e, key, value) => {
     fs.rmSync(preferencesPath(), { force: true });
     return readPreferences();
   }
+  if (key === "musicApp") {
+    if (value === "spotify") return shell.openExternal("spotify:");
+    if (value === "youtube") return shell.openExternal("https://music.youtube.com/");
+    throw Error("Aplicación desconocida");
+  }
+  if (key === "steamStore") {
+    if (!/^[1-9][0-9]{0,11}$/.test(String(value))) throw Error("Juego inválido");
+    return shell.openExternal("https://store.steampowered.com/app/" + value + "/");
+  }
+  if (key === "pageLayout") return pageLayout(activeConfigPath(),value);
   if (key === "browse") {
     const result = await dialog.showOpenDialog(win, {
       title: "Seleccionar programa",
       properties: ["openFile"],
       filters: [
-        { name: "Programas", extensions: ["exe", "bat", "cmd", "lnk", "py"] },
+        { name: "Programas", extensions: ["exe", "bat", "cmd", "lnk", "py", "ps1"] },
         { name: "Todos los archivos", extensions: ["*"] },
       ],
     });
@@ -447,6 +470,18 @@ ipcMain.handle("request", async (e, key, value) => {
   } else if (["save", "add", "aiWeather", "aiCommand"].includes(key)) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(value);
+  } else if (key === "powershell") {
+    const command = String(value ?? "").trim();
+    if (!command || command.length > 4096) throw Error("Comando vacío o demasiado largo.");
+    if (/remove-item|\brm\s+-[rf]|format-|stop-computer|restart-computer/i.test(command)) {
+      const choice = await dialog.showMessageBox(win, {
+        type:"warning", buttons:["Cancelar","Ejecutar"], defaultId:0, cancelId:0,
+        message:"¿Ejecutar este comando potencialmente destructivo?", detail:command,
+      });
+      if (choice.response !== 1) return {output:"Comando cancelado."};
+    }
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify({command});
   } else if (key === "openApp") {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify({ app: value });
@@ -469,13 +504,15 @@ ipcMain.handle("request", async (e, key, value) => {
     body,
     redirect: "error",
     signal: AbortSignal.timeout(
-      key.startsWith("ai") ? 600000 : key === "upload" || key === "media"
+      key.startsWith("ai") ? 600000 : ["upload","media","programs","powershell"].includes(key)
         ? 60000
         : key === "obs" || key === "obsAction"
           ? 15000
-          : 8000,
+          : 15000,
     ),
   });
+  if (key === "powershell" && [404,405].includes(response.status))
+    throw Error("La versión conectada del agente todavía no ofrece la consola PowerShell.");
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
     throw Error(
@@ -489,6 +526,9 @@ ipcMain.handle("request", async (e, key, value) => {
       bytes: await response.arrayBuffer(),
       type: response.headers.get("content-type"),
     };
+  if (key === "editShortcut") return editShortcut(activeConfigPath(),await response.json(),value);
+  if (key === "powershell" && !response.headers.get("content-type")?.includes("json"))
+    return {output: await response.text()};
   return response.status === 204 ? null : response.json();
 });
 function loadCredentials() {
@@ -527,7 +567,7 @@ if (!gotLock) {
     win = new BrowserWindow({
       width: 1220,
       height: 820,
-      minWidth: 930,
+      minWidth: 800,
       minHeight: 620,
       show: false,
       icon: fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined,
@@ -552,19 +592,23 @@ if (!gotLock) {
     await win.loadFile(path.join(__dirname, "../dist/index.html"));
     if (!preferences.startMinimized) win.show();
     createTray();
-    if (await pingCredentials(credentials)) {
-      connect();
-      if (hasBundledAgent() && activeConfigPath() === path.join(agentDirectory(), "config.json") && needsAgentUpdate()) {
-        dialog.showMessageBox(win, {
-          type: "info",
-          message: "Hay una actualización del agente de Pocket PC",
-          detail: "El agente anterior sigue en ejecución. Cierra el administrador y el agente desde la bandeja de Windows y vuelve a abrir Pocket PC para aplicar la actualización."
-        });
+    try {
+      if (await pingCredentials(credentials)) {
+        connect();
+        if (hasBundledAgent() && activeConfigPath() === path.join(agentDirectory(), "config.json") && needsAgentUpdate()) {
+          dialog.showMessageBox(win, {
+            type: "info",
+            message: "Hay una actualización del agente de Pocket PC",
+            detail: "El agente anterior sigue en ejecución. Cierra el administrador y el agente desde la bandeja de Windows y vuelve a abrir Pocket PC para aplicar la actualización."
+          });
+        }
+      } else if (hasBundledAgent()) {
+        await launchAgent().catch(() => connect());
+      } else {
+        connect();
       }
-    } else if (hasBundledAgent()) {
-      launchAgent().catch(() => connect());
-    } else {
-      connect();
+    } finally {
+      startup.resolve();
     }
   });
 }

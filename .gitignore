@@ -36,3 +36,5 @@ Thumbs.db
 
 # Instaladores locales
 /release/
+
+/pc_agent/native/target/

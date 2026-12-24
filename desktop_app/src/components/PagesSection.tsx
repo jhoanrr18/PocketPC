@@ -1,46 +1,34 @@
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
   BatteryCharging,
   Gauge,
-  GripVertical,
   Play,
   Rocket,
   Settings2,
+  Gamepad2,
+  Video,
+  Headphones,
+  Terminal,
+  Mic,
+  Trash2,
   type LucideIcon,
 } from "lucide-react";
+import { request } from "../api/client";
 
-const pageMeta: Record<
-  string,
-  { label: string; description: string; icon: LucideIcon }
-> = {
-  dashboard: {
-    label: "Panel principal",
-    description: "Resumen con CPU, RAM, disco y estado del PC en vivo.",
-    icon: Gauge,
-  },
-  launcher: {
-    label: "Lanzador",
-    description: "Botones para abrir tus programas y archivos del PC.",
-    icon: Rocket,
-  },
-  media: {
-    label: "Multimedia",
-    description: "Reproducción, volumen y controles de medios del PC.",
-    icon: Play,
-  },
-  energy: {
-    label: "Energía",
-    description: "Suspensión, apagado y planes de energía del equipo.",
-    icon: BatteryCharging,
-  },
-  settings: {
-    label: "Ajustes",
-    description: "Tema, apariencia y preferencias del teléfono.",
-    icon: Settings2,
-  },
+const meta: Record<string, [string, string, LucideIcon]> = {
+  dashboard: ["Panel principal", "CPU, memoria y disco", Gauge],
+  launcher: ["Lanzador", "Programas y accesos rápidos", Rocket],
+  media: ["Multimedia", "Reproducción y volumen", Play],
+  energy: ["Energía", "Suspensión y apagado", BatteryCharging],
+  settings: ["Ajustes", "Apariencia y preferencias", Settings2],
+  steam: ["Steam", "Juegos instalados y acceso rápido", Gamepad2],
+  obs: ["OBS Studio", "Escenas, grabación y transmisión", Video],
+  discord: ["Discord", "Estado rápido y controles", Headphones],
+  console: ["Consola / Agente", "Estado de red y comandos rápidos", Terminal],
+  voice: ["Voz / Asistente IA", "Chat, historial y micrófono", Mic],
 };
-
 export function PagesSection({
   pages,
   allIds,
@@ -48,80 +36,191 @@ export function PagesSection({
 }: {
   pages: string[];
   allIds: string[];
-  savePages: (next: string[]) => void;
+  savePages: (ids: string[]) => void;
 }) {
-  const rows = [...pages, ...allIds.filter((id) => !pages.includes(id))];
-  function move(at: number, by: number) {
-    const copy = [...pages];
-    copy.splice(at + by, 0, ...copy.splice(at, 1));
-    savePages(copy);
+  const modal = useRef<HTMLDialogElement>(null);
+  const [active, setActive] = useState(pages);
+  const [rows, setRows] = useState<string[]>([]);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const base = (ids: string[]) => ids.filter((id) => allIds.includes(id));
+  useEffect(() => {
+    let live = true;
+    request("pageLayout")
+      .then((saved: string[] | null) => {
+        if (!live) return;
+        const ids = saved ?? pages;
+        setActive(ids);
+        const order: unknown = JSON.parse(
+          localStorage.getItem("pageOrder") ?? "null",
+        );
+        const known = Array.isArray(order)
+          ? order.filter(
+              (id) => typeof id === "string" && Object.hasOwn(meta, id),
+            )
+          : allIds;
+        // Keep disabled rows in place when revisiting this screen. The active
+        // list from config.json remains authoritative if it changed externally.
+        const sameOrder =
+          known.filter((id) => ids.includes(id)).join() === ids.join();
+        setRows([
+          ...new Set<string>(
+            sameOrder ? [...known, ...ids] : [...ids, ...known],
+          ),
+        ]);
+      })
+      .catch((e) => {
+        if (live) {
+          setError(String(e));
+          setRows(allIds);
+        }
+      })
+      .finally(() => {
+        if (live) setBusy(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+  async function apply(order: string[], enabled: string[]) {
+    const next = order.filter((id) => enabled.includes(id));
+    if (!next.length) {
+      setError("Mantén al menos una página activa.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await request("pageLayout", next);
+      setRows(order);
+      setActive(next);
+      localStorage.setItem("pageOrder", JSON.stringify(order));
+      const compatible = base(next);
+      if (compatible.length && compatible.join() !== pages.join())
+        savePages(compatible);
+      modal.current?.close();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
   }
+  function move(i: number, dir: number) {
+    const ordered = [...rows];
+    ordered.splice(i + dir, 0, ...ordered.splice(i, 1));
+    void apply(ordered, active);
+  }
+  const available = Object.keys(meta).filter((id) => !rows.includes(id));
   return (
     <article>
-      <h2>Orden en el teléfono</h2>
+      <div className="integration-head">
+        <h2>Orden en el teléfono</h2>
+        <button
+          className="primary"
+          disabled={busy || !available.length}
+          onClick={() => modal.current?.showModal()}
+        >
+          + Agregar página
+        </button>
+      </div>
       <p className="hint">
-        Activa las páginas que quieras ver y ordénalas con las flechas. En tu
-        teléfono aparecerán en este mismo orden.
+        El orden se guarda en config.json. El teléfono actual admite las cinco
+        páginas base y mantiene Ajustes al final. Los módulos opcionales quedan
+        preparados para una versión compatible.
       </p>
-      <div className="card-grid">
+      {!base(active).length && (
+        <p role="status">
+          El teléfono conserva su última selección de páginas base.
+        </p>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <div className="page-list">
         {rows.map((id, i) => {
-          const meta = pageMeta[id];
-          const Icon = meta?.icon ?? Settings2;
-          const visible = pages.includes(id);
-          const position = pages.indexOf(id);
+          const [title, detail, Icon] = meta[id];
+          const on = active.includes(id);
           return (
-            <div
-              className={"card page-card" + (visible ? "" : " is-off")}
-              key={id}
-            >
-              <span className="card-handle" aria-hidden="true">
-                <GripVertical size={16} />
-              </span>
+            <div key={id} className="card page-card">
               <span className="card-icon">
-                <Icon size={20} />
+                <Icon size={19} />
               </span>
               <div className="card-body">
-                <strong>{meta?.label ?? id}</strong>
-                <small>{meta?.description}</small>
+                <strong>{title}</strong>
+                <small>{detail}</small>
               </div>
-              {visible && <span className="card-position">{position + 1}</span>}
               <div className="card-actions">
-                <label className="switch" title={visible ? "Ocultar" : "Mostrar"}>
+                <label className="switch">
                   <input
                     type="checkbox"
                     role="switch"
-                    checked={visible}
-                    disabled={visible && pages.length === 1}
-                    onChange={(e) =>
-                      savePages(
-                        e.target.checked
-                          ? [...pages, id]
-                          : pages.filter((k) => k !== id),
+                    aria-label={title}
+                    checked={on}
+                    disabled={busy || (on && active.length === 1)}
+                    onChange={() =>
+                      void apply(
+                        rows,
+                        on ? active.filter((v) => v !== id) : [...active, id],
                       )
                     }
                   />
                 </label>
                 <button
                   className="icon-btn"
-                  aria-label="Subir"
-                  disabled={!visible || position <= 0}
-                  onClick={() => move(position, -1)}
+                  aria-label={"Subir " + title}
+                  disabled={busy || !i}
+                  onClick={() => move(i, -1)}
                 >
                   <ArrowUp size={16} />
                 </button>
                 <button
                   className="icon-btn"
-                  aria-label="Bajar"
-                  disabled={!visible || position >= pages.length - 1}
-                  onClick={() => move(position, 1)}
+                  aria-label={"Bajar " + title}
+                  disabled={busy || i === rows.length - 1}
+                  onClick={() => move(i, 1)}
                 >
                   <ArrowDown size={16} />
+                </button>
+                <button
+                  className="icon-btn danger"
+                  aria-label={"Quitar " + title}
+                  disabled={busy || (on && active.length === 1)}
+                  onClick={() =>
+                    void apply(
+                      rows.filter((v) => v !== id),
+                      active,
+                    )
+                  }
+                >
+                  <Trash2 size={16} />
                 </button>
               </div>
             </div>
           );
         })}
       </div>
+      <dialog ref={modal} className="picker">
+        <div className="integration-head">
+          <h2>Agregar página</h2>
+          <button onClick={() => modal.current?.close()}>Cerrar</button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+        {available.map((id) => {
+          const [title, detail, Icon] = meta[id];
+          return (
+            <button
+              className="pick-row"
+              key={id}
+              disabled={busy}
+              onClick={() => void apply([...rows, id], [...active, id])}
+            >
+              <Icon size={19} />
+              <span>
+                <strong>{title}</strong>
+                <small>{detail}</small>
+              </span>
+            </button>
+          );
+        })}
+      </dialog>
     </article>
   );
 }

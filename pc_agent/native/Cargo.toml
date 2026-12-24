@@ -1,0 +1,11 @@
+[package]
+name = "pocketpc-index"
+version = "1.1.0"
+edition = "2021"
+rust-version = "1.76"
+publish = false
+
+[profile.release]
+strip = true
+lto = true
+opt-level = "s"

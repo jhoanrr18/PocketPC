@@ -39,6 +39,7 @@ from fastapi import (
     FastAPI,
     Header,
     HTTPException,
+    Request,
     UploadFile,
     WebSocket,
     WebSocketDisconnect,
@@ -55,9 +56,9 @@ from pydantic import (
 )
 
 if __package__:
-    from . import cactus_ai, voice
+    from . import cactus_ai, usb_monitor, voice
 else:
-    import cactus_ai, voice
+    import cactus_ai, usb_monitor, voice
 
 # --- Música en vivo: dependencias opcionales ---------------------------------
 # Todas son opcionales. Si alguna falta, el agente sigue funcionando y devuelve
@@ -107,7 +108,15 @@ async def agent_lifespan(application: FastAPI):
     _load_app_settings()
     SCRIPTS_DIRECTORY.mkdir(parents=True, exist_ok=True)
     print_pairing_qr()
-    yield
+    monitor = usb_monitor.Monitor(SETTINGS["port"])
+    if SETTINGS.get("usb_auto_connect", True):
+        monitor.start()
+    try:
+        yield
+    finally:
+        monitor.stop()
+        if monitor.is_alive():
+            await asyncio.to_thread(monitor.join, 1)
 
 
 app = FastAPI(title="Pocket PC - Control del computador", lifespan=agent_lifespan)
@@ -253,18 +262,28 @@ app.include_router(
 
 
 def _local_ipv4_addresses():
-    addresses = {
-        address.address
-        for interface_addresses in psutil.net_if_addrs().values()
-        for address in interface_addresses
-        if address.family == socket.AF_INET
-        and not address.address.startswith(("127.", "169.254."))
-    }
-    return sorted(addresses)
+    network = _system_network_status()
+    addresses = network["local_ipv4_addresses"].copy()
+    if network["tailscale_ipv4"]:
+        addresses.append(network["tailscale_ipv4"])
+    return addresses
+
+
+def _preferred_ipv4():
+    # A UDP connect selects the source address without sending a datagram.
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))
+            return probe.getsockname()[0]
+    except OSError:
+        return None
 
 
 def _system_network_status():
     tailscale_network = ipaddress.ip_network("100.64.0.0/10")
+    preferred = _preferred_ipv4()
+    usb_addresses = set()
+    virtual_addresses = set()
     local_addresses = set()
     tailscale_addresses = set()
     interfaces = psutil.net_if_addrs()
@@ -281,16 +300,24 @@ def _system_network_status():
                 parsed_address = ipaddress.ip_address(address.address)
             except ValueError:
                 continue
-            if parsed_address.is_loopback or parsed_address.is_link_local:
+            if parsed_address.is_loopback or parsed_address.is_link_local or parsed_address.is_unspecified:
                 continue
             if parsed_address in tailscale_network:
                 tailscale_addresses.add(str(parsed_address))
             else:
                 local_addresses.add(str(parsed_address))
+                if usb_monitor.is_tether(interface):
+                    usb_addresses.add(str(parsed_address))
+                if interface.casefold().startswith(("vethernet", "vmware", "virtualbox", "docker", "vboxnet")):
+                    virtual_addresses.add(str(parsed_address))
 
     ordered_local_addresses = sorted(
         local_addresses,
-        key=lambda address: int(ipaddress.ip_address(address)),
+        key=lambda address: (
+            address != preferred,
+            address in virtual_addresses,
+            int(ipaddress.ip_address(address)),
+        ),
     )
     ordered_tailscale_addresses = sorted(
         tailscale_addresses,
@@ -301,6 +328,8 @@ def _system_network_status():
             ordered_local_addresses[0] if ordered_local_addresses else None
         ),
         "local_ipv4_addresses": ordered_local_addresses,
+        "usb_ipv4_addresses": sorted(usb_addresses),
+        **usb_monitor.status(),
         "port": SETTINGS["port"],
         "tailscale_active": bool(ordered_tailscale_addresses),
         "tailscale_ipv4": (
@@ -823,95 +852,77 @@ if ($null -eq $items) {
     return discovered
 
 
-_SHELL_PROGRAMS_SCRIPT = r"""
-$ErrorActionPreference = 'SilentlyContinue'
-$roots = @(
-  @{ source = 'menu_inicio'; path = [Environment]::GetFolderPath('CommonPrograms') },
-  @{ source = 'menu_inicio'; path = [Environment]::GetFolderPath('Programs') },
-  @{ source = 'escritorio';  path = [Environment]::GetFolderPath('CommonDesktopDirectory') },
-  @{ source = 'escritorio';  path = [Environment]::GetFolderPath('Desktop') }
-)
-$items = foreach ($root in $roots) {
-  if (Test-Path -LiteralPath $root.path) {
-    Get-ChildItem -LiteralPath $root.path -File -Recurse -ErrorAction SilentlyContinue |
-      Where-Object { $_.Extension -match '^\.(lnk|url|exe|bat|cmd|ps1|py|com|msc)$' } |
-      ForEach-Object {
-        [PSCustomObject]@{
-          name = $_.BaseName
-          path = $_.FullName
-          source = $root.source
-          ext = $_.Extension.ToLower()
-        }
-      }
-  }
-}
-if ($null -eq $items) { Write-Output '[]' } else { ConvertTo-Json -InputObject @($items) -Compress }
-"""
+def _program_roots():
+    for variable in ("ProgramData", "APPDATA"):
+        if base := os.environ.get(variable):
+            yield "start_menu", Path(base) / "Microsoft/Windows/Start Menu/Programs"
+    for variable in ("USERPROFILE", "PUBLIC"):
+        if base := os.environ.get(variable):
+            yield "desktop", Path(base) / "Desktop"
+    if os.name == "nt":
+        import winreg
+        key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as folders:
+                desktop = winreg.QueryValueEx(folders, "Desktop")[0]
+                yield "desktop", Path(os.path.expandvars(desktop))
+        except OSError:
+            pass
+    yield "scripts", SCRIPTS_DIRECTORY
 
 
-def _discover_shell_programs():
-    """Accesos directos y ejecutables del Menú Inicio y el Escritorio (Windows)."""
-    if os.name != "nt":
-        return []
+INDEXER = (Path(sys._MEIPASS) if getattr(sys, "frozen", False) else
+           Path(__file__).parent / "native/target/release") / "pocketpc-index.exe"
 
+
+def _native_index(roots):
+    if not INDEXER.is_file():
+        return None
     try:
+        data = "".join(f"{source}\t{path}\n" for source, path in roots)
         result = subprocess.run(
-            [
-                "powershell.exe",
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                _SHELL_PROGRAMS_SCRIPT,
-            ],
-            capture_output=True,
-            check=True,
-            text=True,
-            timeout=15,
+            [str(INDEXER)], input=data.encode("utf-8"), capture_output=True,
+            timeout=8, check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-    except (OSError, subprocess.SubprocessError):
-        logger.exception("No se pudieron listar los programas instalados")
-        return []
+        fields = result.stdout.decode("utf-8").split("\0")
+        if fields.pop() or len(fields) % 3:
+            raise ValueError("Incomplete index")
+        return list(zip(*[iter(fields)] * 3))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        logger.warning("Native index unavailable, using Python.")
+        return None
 
-    try:
-        items = json.loads(result.stdout or "[]")
-    except json.JSONDecodeError:
-        return []
-    if isinstance(items, dict):
-        items = [items]
-    if not isinstance(items, list):
-        return []
 
-    programs = []
-    seen_paths = set()
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        name = item.get("name")
-        raw_path = item.get("path")
-        source = item.get("source")
-        extension = item.get("ext")
-        if not all(isinstance(value, str) for value in (name, raw_path, source, extension)):
-            continue
-        extension = extension.lower()
-        if extension not in PROGRAM_EXTENSIONS:
-            continue
-        candidate = Path(raw_path)
-        if not candidate.is_file():
-            continue
-        key = str(candidate).casefold()
-        if key in seen_paths:
-            continue
-        seen_paths.add(key)
-        programs.append(
-            {
-                "name": name,
-                "path": str(candidate),
-                "source": source,
-                "ext": extension,
-            }
-        )
-    return programs
+def _scan_programs():
+    rows = _native_index(_program_roots())
+    if rows is None:
+        return _python_programs()
+    programs = [{"name": name, "path": path, "source": source, "ext": Path(path).suffix.lower()}
+                for source, path, name in rows]
+    return sorted(programs, key=lambda p: (p["name"].casefold(), p["path"].casefold()))
+
+
+def _python_programs():
+    programs = {}
+    for source, root in _program_roots():
+        for directory, folders, files in os.walk(root):
+            if source == "desktop":
+                folders.clear()
+            else:
+                folders[:] = [f for f in folders if not os.path.isjunction(os.path.join(directory, f))]
+            for filename in files:
+                path = Path(directory) / filename
+                ext = path.suffix.lower()
+                if source == "start_menu" and ext != ".lnk":
+                    continue
+                if source == "desktop" and ext not in PROGRAM_EXTENSIONS:
+                    continue
+                if path.is_symlink() or not path.is_file():
+                    continue
+                programs[str(path).casefold()] = {
+                    "name": path.stem, "path": str(path), "ext": ext, "source": source,
+                }
+    return sorted(programs.values(), key=lambda p: (p["name"].casefold(), p["path"].casefold()))
 
 
 def _program_type(suffix):
@@ -1037,6 +1048,7 @@ def _collect_stats(cpu_interval):
     disco = psutil.disk_usage(os.path.abspath(os.sep))
 
     return {
+        **usb_monitor.status(),
         "cpu": psutil.cpu_percent(interval=cpu_interval),
         "ram": {
             "porcentaje": ram.percent,
@@ -1570,52 +1582,63 @@ def discover_apps():
 
 
 @app.get("/programs", dependencies=[Depends(require_token)])
-def list_programs():
-    """Programas instalados (Menú Inicio / Escritorio) y scripts del agente."""
-    registered = {item.get("path", "").casefold() for item in _read_apps()}
-    programs = []
-    seen_paths = set()
+def list_programs(request: Request):
+    programs = _scan_programs()
+    # Existing Flutter clients require type when decoding ProgramInfo.
+    if request.headers.get("user-agent", "").startswith(("Dart/", "Mozilla/")) or (
+        request.headers.get("x-pocketpc-client") == "mobile"
+    ):
+        for program in programs:
+            program["type"] = _program_type(program["ext"])
+    return programs
 
-    for item in _discover_shell_programs():
-        key = item["path"].casefold()
-        if key in seen_paths or key in registered:
-            continue
-        seen_paths.add(key)
-        programs.append(
-            {
-                "name": item["name"],
-                "path": item["path"],
-                "source": item["source"],
-                "ext": item["ext"],
-                "type": _program_type(item["ext"]),
-            }
+
+class ConsoleRequest(BaseModel):
+    command: str = Field(min_length=1, max_length=8192)
+
+
+_console_lock = threading.Lock()
+
+
+def _desktop_peer(request: Request):
+    # ADB reverse also connects via loopback. Verify the client end of this socket.
+    peer = request.client
+    server = request.scope.get("server")
+    if not peer or not server or peer.host not in {"127.0.0.1", "::1"}:
+        return False
+    try:
+        for conn in psutil.net_connections(kind="tcp"):
+            if (conn.pid and conn.laddr == tuple(peer) and conn.raddr == tuple(server)
+                    and conn.status == psutil.CONN_ESTABLISHED):
+                return psutil.Process(conn.pid).name().lower() in {
+                    "pocketpcadmin.exe", "electron.exe",
+                }
+    except (psutil.Error, OSError):
+        pass
+    return False
+
+
+@app.post("/console/powershell", dependencies=[Depends(require_token)])
+def run_console(payload: ConsoleRequest, request: Request):
+    if not _desktop_peer(request):
+        raise HTTPException(403, "Usa la consola de Pocket PC en este equipo.")
+    if not payload.command.strip() or "\x00" in payload.command:
+        raise HTTPException(422, "Comando no válido.")
+    if not _console_lock.acquire(blocking=False):
+        raise HTTPException(409, "Hay otro comando en curso.")
+    try:
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", payload.command],
+            capture_output=True, text=True, timeout=15, errors="replace",
+            stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-
-    SCRIPTS_DIRECTORY.mkdir(parents=True, exist_ok=True)
-    for script in sorted(SCRIPTS_DIRECTORY.iterdir(), key=lambda path: path.name.casefold()):
-        if not script.is_file():
-            continue
-        suffix = script.suffix.lower()
-        if suffix not in SCRIPT_EXTENSIONS:
-            continue
-        key = str(script).casefold()
-        if key in seen_paths or key in registered:
-            continue
-        seen_paths.add(key)
-        programs.append(
-            {
-                "name": script.stem,
-                "path": str(script),
-                "source": "scripts",
-                "ext": suffix,
-                "type": "script",
-            }
-        )
-
-    return sorted(
-        programs,
-        key=lambda item: (item["source"], item["name"].casefold()),
-    )
+        return {"stdout": result.stdout, "stderr": result.stderr, "exit_code": result.returncode}
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "PowerShell superó el límite de 15 segundos.") from None
+    except OSError:
+        raise HTTPException(503, "No se pudo iniciar PowerShell.") from None
+    finally:
+        _console_lock.release()
 
 
 @app.get("/browse", dependencies=[Depends(require_token)])
@@ -2068,6 +2091,55 @@ async def media_control(request: MediaRequest):
     return {"mensaje": f"Acción ejecutada: {request.action}"}
 
 
+_MOBILE_PAGES = {"dashboard", "launcher", "media", "energy", "settings",
+                 "steam", "obs", "discord", "console", "voice"}
+
+
+def _desktop_pages():
+    try:
+        config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    pages = config.get("pages") if isinstance(config, dict) else None
+    if isinstance(pages, list) and pages and all(
+        isinstance(page, str) and page in _MOBILE_PAGES for page in pages
+    ):
+        return list(dict.fromkeys(pages))
+    return None
+
+
+@app.get("/mobile/layout", dependencies=[Depends(require_token)])
+def mobile_layout():
+    try:
+        version = str(APPS_PATH.stat().st_mtime_ns)
+    except OSError:
+        version = None
+    return {"pages": _desktop_pages(), "apps_version": version}
+
+
+def _require_mobile_voice():
+    if "voice" not in (_desktop_pages() or []):
+        raise HTTPException(403, "Activa Voz en Páginas desde el PC.")
+
+
+@app.post("/mobile/transcribe", dependencies=[Depends(require_token), Depends(_require_mobile_voice)])
+def mobile_transcribe(file: UploadFile = File(...)):
+    return cactus_ai.transcribe(file, speech_command=True)
+
+
+@app.post("/mobile/command", dependencies=[Depends(require_token), Depends(_require_mobile_voice)])
+async def mobile_command(command: voice.VoiceCommand):
+    phrase = voice.normalize(command.transcript)
+    for action, pattern, label in (
+        ("shutdown", r"apaga[r]?(?: (?:el )?(?:pc|equipo|computador))?", "Apagar el PC"),
+        ("restart", r"reinicia[r]?(?: (?:el )?(?:pc|equipo|computador))?", "Reiniciar el PC"),
+        ("logout", r"(?:cerrar|cierra) (?:la )?sesion", "Cerrar sesión"),
+    ):
+        if re.fullmatch(pattern, phrase):
+            return {"requires_confirmation": True, "action": action, "message": label}
+    return await voice_command(command)
+
+
 @app.post("/ai/command", dependencies=[Depends(require_token), Depends(cactus_ai.local_only)])
 async def voice_command(command: voice.VoiceCommand):
     async def media(action):
@@ -2319,9 +2391,18 @@ def _steam_library_paths() -> list[Path]:
 
 
 def _steam_installed_games() -> list[dict]:
+    libraries = list(_steam_library_paths())
+    rows = _native_index(("steam", library / "steamapps") for library in libraries)
+    if rows is None:
+        return _python_steam_games(libraries)
+    games = [{"appid": app_id, "name": name} for _, app_id, name in rows]
+    return sorted(games, key=lambda game: game["name"].casefold())
+
+
+def _python_steam_games(libraries) -> list[dict]:
     games: list[dict] = []
     seen: set[str] = set()
-    for library in _steam_library_paths():
+    for library in libraries:
         steamapps = library / "steamapps"
         if not steamapps.is_dir():
             continue
@@ -2329,14 +2410,15 @@ def _steam_installed_games() -> list[dict]:
             match = _STEAM_APP_MANIFEST.search(manifest.name)
             if match is None:
                 continue
-            app_id = match.group(1)
-            if app_id in seen:
-                continue
             try:
                 text = manifest.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            name_match = re.search(r'"name"\s*"([^"]+)"', text)
+            id_match = re.search(r'"appid"\s*"([1-9][0-9]*)"', text, re.I)
+            app_id = (id_match or match).group(1)
+            if app_id in seen:
+                continue
+            name_match = re.search(r'"name"\s*"([^"]+)"', text, re.I)
             if name_match is None:
                 continue
             seen.add(app_id)
@@ -2756,6 +2838,7 @@ def run_with_tray():
     server = uvicorn.Server(
         uvicorn.Config(
             app,
+            proxy_headers=False,
             host=SETTINGS["host"],
             port=SETTINGS["port"],
             log_level="info",

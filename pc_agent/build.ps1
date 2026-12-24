@@ -4,6 +4,13 @@ $agentDirectory = Split-Path -Parent $MyInvocation.MyCommand.Path
 Push-Location $agentDirectory
 
 try {
+    $cargo = (Get-Command cargo.exe -ErrorAction SilentlyContinue).Source
+    if (!$cargo) { $cargo = Join-Path $HOME '.cargo\bin\cargo.exe' }
+    if (!(Test-Path $cargo)) { throw "Instala Rust con Cargo para compilar el indexador." }
+    & $cargo test --locked --manifest-path .\native\Cargo.toml
+    if ($LASTEXITCODE -ne 0) { throw "Rust tests failed." }
+    & $cargo build --locked --release --manifest-path .\native\Cargo.toml --target-dir .\native\target
+    if ($LASTEXITCODE -ne 0) { throw "Rust build failed." }
     $buildPython = Join-Path $agentDirectory '.venv\Scripts\python.exe'
     if (-not (Test-Path $buildPython)) {
         python -m venv .\.venv
@@ -26,6 +33,7 @@ try {
         '--clean',
         '--onefile',
         '--console',
+        '--add-binary', "$agentDirectory\native\target\release\pocketpc-index.exe;.",
         '--hidden-import', 'pystray._win32',
         '--hidden-import', 'uvicorn.protocols.websockets.websockets_impl',
         '--collect-all', 'cactus',

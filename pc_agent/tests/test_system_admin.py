@@ -54,6 +54,9 @@ class SystemAdminTests(unittest.TestCase):
         self.assertEqual(
             response.json(),
             {
+                "usb_available": False,
+                "usb_connected": False,
+                "usb_ipv4_addresses": [],
                 "local_ipv4": "192.168.1.25",
                 "local_ipv4_addresses": ["192.168.1.25"],
                 "port": agent.SETTINGS["port"],
@@ -61,6 +64,33 @@ class SystemAdminTests(unittest.TestCase):
                 "tailscale_ipv4": "100.90.10.5",
             },
         )
+
+    def test_qr_prefers_wifi_over_wsl_even_without_internet(self):
+        addresses = {
+            "vEthernet (WSL)": [SimpleNamespace(family=socket.AF_INET, address="172.22.16.1")],
+            "Wi-Fi": [SimpleNamespace(family=socket.AF_INET, address="192.168.1.102")],
+        }
+        with (
+            patch.object(agent.psutil, "net_if_addrs", return_value=addresses),
+            patch.object(agent.psutil, "net_if_stats", return_value={k: SimpleNamespace(isup=True) for k in addresses}),
+            patch.object(agent, "_preferred_ipv4", return_value=None),
+            patch.object(agent, "_pairing_qr", wraps=agent._pairing_qr) as qr,
+        ):
+            self.assertEqual(agent._local_ipv4_addresses()[0], "192.168.1.102")
+            self.assertEqual(self.client.get("/system/pairing-qr", headers=self.headers).status_code, 200)
+            qr.assert_called_once_with("192.168.1.102")
+
+    def test_default_route_wins_over_lower_numbered_adapter(self):
+        addresses = {
+            "Ethernet": [SimpleNamespace(family=socket.AF_INET, address="10.0.0.4")],
+            "Wi-Fi": [SimpleNamespace(family=socket.AF_INET, address="192.168.1.102")],
+        }
+        with (
+            patch.object(agent.psutil, "net_if_addrs", return_value=addresses),
+            patch.object(agent.psutil, "net_if_stats", return_value={k: SimpleNamespace(isup=True) for k in addresses}),
+            patch.object(agent, "_preferred_ipv4", return_value="192.168.1.102"),
+        ):
+            self.assertEqual(agent._system_network_status()["local_ipv4"], "192.168.1.102")
 
     def test_pairing_qr_requires_token_and_returns_png(self):
         with patch.object(

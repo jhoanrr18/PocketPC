@@ -1,20 +1,25 @@
 import { AreaChart, BarChart3, Gauge, LineChart, PieChart } from "lucide-react";
 import type { Stats } from "../api/client";
 
-export type ChartType = "donut" | "bars" | "lines" | "area" | "gauge";
-export type Process = { pid: number; name: string; cpu: number; ram_mb: number };
+export type ChartType = "donut" | "bar" | "line" | "area" | "gauge";
+export type Process = {
+  pid: number;
+  name: string;
+  cpu: number;
+  ram_mb: number;
+};
 export type Sample = { cpu: number; ram: number; disk: number };
 
 const chartTypes: [ChartType, string, typeof PieChart][] = [
   ["donut", "Dona", PieChart],
-  ["bars", "Barras", BarChart3],
-  ["lines", "Líneas", LineChart],
+  ["bar", "Barras", BarChart3],
+  ["line", "Líneas", LineChart],
   ["area", "Área", AreaChart],
   ["gauge", "Medidor", Gauge],
 ];
 
 const clamp = (v: number) => Math.max(0, Math.min(100, v || 0));
-const COLORS = { cpu: "var(--button)", ram: "var(--accent)", disk: "#a78bfa" };
+const COLORS = { cpu: "#3b82f6", ram: "#00f5d4", disk: "#a855f7" };
 
 function formatRam(mb: number) {
   return mb >= 1024 ? (mb / 1024).toFixed(2) + " GB" : Math.round(mb) + " MB";
@@ -100,101 +105,76 @@ function toPath(points: readonly (readonly [number, number])[]) {
 }
 
 function Trends({
-  cpu,
-  ram,
+  series,
   filled,
 }: {
-  cpu: number[];
-  ram: number[];
+  series: { label: string; color: string; data: number[] }[];
   filled: boolean;
 }) {
-  const cpuPoints = toPoints(cpu);
-  const ramPoints = toPoints(ram);
-  const cpuPath = toPath(cpuPoints);
-  const areaPath =
-    cpuPath +
-    ` L${cpuPoints[cpuPoints.length - 1][0].toFixed(1)} ${H - PAD}` +
-    ` L${cpuPoints[0][0].toFixed(1)} ${H - PAD} Z`;
   return (
     <div className="chart-svg">
       <svg viewBox={`0 0 ${W} ${H}`}>
-        <defs>
-          <linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--button)" stopOpacity="0.55" />
-            <stop offset="100%" stopColor="var(--button)" stopOpacity="0.02" />
-          </linearGradient>
-        </defs>
-        {[25, 50, 75].map((g) => (
+        {[25, 50, 75].map((v) => (
           <line
-            key={g}
+            key={v}
             className="grid-line"
             x1={PAD}
             x2={W - PAD}
-            y1={H - PAD - (g / 100) * (H - PAD * 2)}
-            y2={H - PAD - (g / 100) * (H - PAD * 2)}
+            y1={H - PAD - (v / 100) * (H - PAD * 2)}
+            y2={H - PAD - (v / 100) * (H - PAD * 2)}
           />
         ))}
-        {filled ? (
-          <path d={areaPath} fill="url(#areaFill)" />
-        ) : (
-          <path d={toPath(ramPoints)} className="series-ram" />
-        )}
-        <path d={cpuPath} className="series-cpu" />
+        {series.map((m) => {
+          const path = toPath(toPoints(m.data));
+          return (
+            <g key={m.label} aria-label={m.label}>
+              {filled && (
+                <path
+                  d={path + ` L${W - PAD} ${H - PAD} L${PAD} ${H - PAD} Z`}
+                  fill={m.color}
+                  fillOpacity=".18"
+                />
+              )}
+              <path
+                d={path}
+                fill="none"
+                stroke={m.color}
+                strokeWidth="2.5"
+                strokeLinejoin="round"
+              />
+            </g>
+          );
+        })}
       </svg>
-      <div className="chart-legend">
-        <span>
-          <i style={{ background: COLORS.cpu }} /> CPU
-        </span>
-        {!filled && (
-          <span>
-            <i style={{ background: COLORS.ram }} /> RAM
-          </span>
-        )}
-        <small>últimos {Math.max(cpu.length, 2)} s</small>
-      </div>
     </div>
   );
 }
 
-function pointOn(cx: number, cy: number, r: number, t: number) {
-  const rad = (t * Math.PI) / 180;
-  return [cx - r * Math.cos(rad), cy - r * Math.sin(rad)] as const;
-}
-
-function arcPath(cx: number, cy: number, r: number, t0: number, t1: number) {
-  const [x0, y0] = pointOn(cx, cy, r, t0);
-  const [x1, y1] = pointOn(cx, cy, r, t1);
-  const large = t1 - t0 > 180 ? 1 : 0;
-  return `M ${x0.toFixed(1)} ${y0.toFixed(1)} A ${r} ${r} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`;
-}
-
-function RadialGauge({ value }: { value: number }) {
+function RadialGauge({
+  value,
+  label,
+  color,
+}: {
+  value: number;
+  label: string;
+  color: string;
+}) {
   const v = clamp(value);
-  const cx = 100;
-  const cy = 96;
-  const r = 74;
-  const t = (v / 100) * 180;
-  const [nx, ny] = pointOn(cx, cy, r - 12, t);
-  const color = v < 50 ? "var(--button)" : v <= 80 ? "#ffcf5b" : "#ff5b7f";
   return (
     <div className="chart-gauge">
-      <svg viewBox="0 0 200 120" width="230" height="138">
-        <path className="gauge-track" d={arcPath(cx, cy, r, 0, 180)} />
-        <path d={arcPath(cx, cy, r, 0, t)} style={{ stroke: color }} />
-        <line
-          className="gauge-needle"
-          x1={cx}
-          y1={cy}
-          x2={nx}
-          y2={ny}
-          style={{ stroke: color }}
+      <svg viewBox="0 0 120 106">
+        <path className="gauge-track" d="M 26 94 A 48 48 0 1 1 94 94" />
+        <path
+          d="M 26 94 A 48 48 0 1 1 94 94"
+          pathLength="100"
+          strokeDasharray={v + " 100"}
+          style={{ stroke: color, opacity: v ? 1 : 0 }}
         />
-        <circle cx={cx} cy={cy} r="7" style={{ fill: color }} />
-        <text className="gauge-text" x={cx} y={cy - 18}>
+        <text className="gauge-text" x="60" y="67">
           {Math.round(v)}%
         </text>
       </svg>
-      <small>Uso de CPU</small>
+      <small>{label}</small>
     </div>
   );
 }
@@ -227,21 +207,42 @@ export function HardwareSection({
   const ram = stats?.ram?.porcentaje ?? 0;
   const disk = stats?.disco?.porcentaje ?? 0;
   const threads = stats?.hilos_activos ?? 0;
-  const cpuSeries = history.map((h) => h.cpu);
-  const ramSeries = history.map((h) => h.ram);
+  const samples = history.length ? history : [{ cpu, ram, disk }];
   const maxCpu = Math.max(1, ...processes.map((p) => p.cpu));
 
   const metrics = [
-    { label: "CPU", value: cpu, color: COLORS.cpu },
-    { label: "RAM", value: ram, color: COLORS.ram },
-    { label: "Disco", value: disk, color: COLORS.disk },
-  ];
+    {
+      label: "CPU",
+      value: cpu,
+      color: COLORS.cpu,
+      enabled: widgets.showCpu,
+      data: samples.map((h) => h.cpu),
+    },
+    {
+      label: "RAM",
+      value: ram,
+      color: COLORS.ram,
+      enabled: widgets.showRam,
+      data: samples.map((h) => h.ram),
+    },
+    {
+      label: "Disco",
+      value: disk,
+      color: COLORS.disk,
+      enabled: widgets.showDisk,
+      data: samples.map((h) => h.disk),
+    },
+  ].filter((m) => m.enabled);
 
   const toggles: [keyof typeof widgets, string, string][] = [
     ["showCpu", "CPU", "CPU · " + (stats?.cpu ?? "—") + " %"],
     ["showRam", "RAM", "RAM · " + (stats?.ram?.porcentaje ?? "—") + " %"],
     ["showThreads", "Hilos", "Hilos · " + (stats?.hilos_activos ?? "—")],
-    ["showDisk", "Disco", "Disco · " + (stats?.disco?.porcentaje ?? "—") + " %"],
+    [
+      "showDisk",
+      "Disco",
+      "Disco · " + (stats?.disco?.porcentaje ?? "—") + " %",
+    ],
   ];
 
   return (
@@ -265,26 +266,40 @@ export function HardwareSection({
           ))}
         </div>
         <div className="chart-stage">
-          {chartType === "donut" && (
-            <div className="chart-donuts">
-              {metrics.map((m) => (
-                <Donut
-                  key={m.label}
-                  value={m.value}
-                  label={m.label}
-                  color={m.color}
-                />
-              ))}
-            </div>
+          {!metrics.length ? (
+            <p className="hint">Activa CPU, RAM o Disco para ver la gráfica.</p>
+          ) : (
+            <>
+              {chartType === "donut" && (
+                <div className="chart-donuts">
+                  {metrics.map((m) => (
+                    <Donut key={m.label} {...m} />
+                  ))}
+                </div>
+              )}
+              {chartType === "bar" && <Bars values={metrics} />}
+              {(chartType === "line" || chartType === "area") && (
+                <Trends series={metrics} filled={chartType === "area"} />
+              )}
+              {chartType === "gauge" && (
+                <div className="gauge-grid">
+                  {metrics.map((m) => (
+                    <RadialGauge key={m.label} {...m} />
+                  ))}
+                </div>
+              )}
+              {["bar", "line", "area"].includes(chartType) && (
+                <div className="chart-legend">
+                  {metrics.map((m) => (
+                    <span key={m.label}>
+                      <i style={{ background: m.color }} />
+                      {m.label} {Math.round(clamp(m.value))}%
+                    </span>
+                  ))}
+                </div>
+              )}
+            </>
           )}
-          {chartType === "bars" && <Bars values={metrics} />}
-          {chartType === "lines" && (
-            <Trends cpu={cpuSeries} ram={ramSeries} filled={false} />
-          )}
-          {chartType === "area" && (
-            <Trends cpu={cpuSeries} ram={ramSeries} filled />
-          )}
-          {chartType === "gauge" && <RadialGauge value={cpu} />}
         </div>
       </article>
       <article>
@@ -300,7 +315,9 @@ export function HardwareSection({
             />
           </label>
         ))}
-        <small className="threads-note">Hilos activos en el PC: {threads}</small>
+        <small className="threads-note">
+          Hilos activos en el PC: {threads}
+        </small>
       </article>
       <article>
         <h2>Consumo por aplicación</h2>

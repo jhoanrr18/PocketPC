@@ -66,4 +66,4 @@ $sizeMB = [math]::Round((Get-Item $installerPath).Length / 1MB, 2)
 Write-Host "`nListo! Instalador generado:" -ForegroundColor Green
 Write-Host "  $installerPath ($sizeMB MB)" -ForegroundColor White
 
-Start-Process explorer.exe -ArgumentList "/select,`"$installerPath`""
+if (!$env:CI) { Start-Process explorer.exe -ArgumentList "/select,`"$installerPath`"" }

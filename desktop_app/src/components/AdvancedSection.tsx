@@ -1,3 +1,4 @@
+import { firewallCommand } from "../utils/connectionErrors";
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -97,15 +98,18 @@ export function AdvancedSection({
   }, [security?.port]);
 
   const token = security?.token ?? "";
-  const maskedToken = token
-    ? token.slice(0, 4) +
-      "•".repeat(Math.max(token.length - 8, 0)) +
-      token.slice(-4)
-    : "—";
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    setTokenVisible(false);
+    setCopied(false);
+  }, [token]);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2200);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
 
-  const firewall =
-    'netsh advfirewall firewall add rule name="Pocket PC" dir=in action=allow protocol=TCP localport=' +
-    agentPort;
+  const firewall = firewallCommand(agentPort);
 
   async function run(key: string, value: unknown, done: string) {
     setBusy(key);
@@ -256,7 +260,12 @@ export function AdvancedSection({
             icon={<Plug size={19} />}
             title="Elegir config.json"
             description="Carga el archivo de configuración de un agente ya abierto."
-            control={button("Elegir", <Plug size={15} />, pickConfig, busy === "config")}
+            control={button(
+              "Elegir",
+              <Plug size={15} />,
+              pickConfig,
+              busy === "config",
+            )}
           />
           <Card
             icon={<RefreshCw size={19} />}
@@ -316,15 +325,34 @@ export function AdvancedSection({
             control={
               <div className="token-field">
                 <span className="token-value">
-                  {tokenVisible ? token || "—" : maskedToken}
+                  {tokenVisible ? token || "—" : "••••••••••••"}
                 </span>
                 <button
-                  className="icon-btn"
+                  className="token-toggle"
                   aria-label={tokenVisible ? "Ocultar token" : "Mostrar token"}
                   onClick={() => setTokenVisible((value) => !value)}
                 >
                   {tokenVisible ? <EyeOff size={15} /> : <Eye size={15} />}
+                  {tokenVisible ? "Ocultar" : "Mostrar"}
                 </button>
+                <button
+                  disabled={!token}
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(token);
+                      setCopied(true);
+                    } catch {
+                      setFeedback("No se pudo copiar el token.");
+                    }
+                  }}
+                >
+                  <Clipboard size={15} /> Copiar
+                </button>
+                {copied && (
+                  <span role="status" className="copy-toast">
+                    Copiado
+                  </span>
+                )}
                 {button(
                   "Regenerar",
                   <RotateCcw size={15} />,
@@ -371,7 +399,11 @@ export function AdvancedSection({
           <Card
             icon={<ShieldCheck size={19} />}
             title="Permitir el agente en el Firewall"
-            description={"Copia el comando de Windows para abrir el puerto " + agentPort + "."}
+            description={
+              "Ejecuta el comando en PowerShell como administrador para permitir al agente incluido en la red local con cualquier perfil de Windows. Puerto " +
+              agentPort +
+              "."
+            }
             control={button(
               "Copiar comando",
               <Clipboard size={15} />,
@@ -439,8 +471,8 @@ export function AdvancedSection({
         <summary>Próximamente / Experimental</summary>
         <h3>Webhooks</h3>
         <p>
-          Esta versión del agente no admite webhooks. Se habilitará en una futura
-          actualización para notificar eventos a otros servicios.
+          Esta versión del agente no admite webhooks. Se habilitará en una
+          futura actualización para notificar eventos a otros servicios.
         </p>
       </details>
 

@@ -65,7 +65,7 @@ export default function App() {
   const [ping, latency] = useState<number>();
   const [apps, list] = useState<Shortcut[]>([]);
   const [bundled, available] = useState(false);
-  const [starting, waiting] = useState(false);
+  const [starting, waiting] = useState(true);
   const [startup, login] = useState<boolean | null>(null);
   const [preferences, setPreferences] = useState<Preferences | null>(null);
   const [security, setSecurity] = useState<SecurityInfo | null>(null);
@@ -136,7 +136,7 @@ export default function App() {
     }
   }
   useEffect(() => {
-    refresh();
+    refresh().finally(() => waiting(false));
     request("bundled").then(available).catch(fail);
     request("startup").then(login).catch(fail);
     request("prefs").then(setPreferences).catch(fail);
@@ -313,7 +313,7 @@ export default function App() {
         return (
           <ShortcutsSection
             apps={apps}
-            onAdd={addApp}
+            reload={reloadApps}
             onDelete={deleteApp}
             onRun={runApp}
             onBrowse={browse}
@@ -579,10 +579,11 @@ export default function App() {
               panel(s)
             ) : (
               <article>
-                <h2>Conecta el agente local</h2>
+                <h2>{starting ? "Conectando con el agente…" : "Conecta el agente local"}</h2>
                 <p>
-                  El agente local no responde. Inicia PocketPCAgent.exe o
-                  selecciona el config.json del agente que ya está abierto.
+                  {starting
+                    ? "El agente puede tardar unos segundos en iniciar."
+                    : "Inicia PocketPCAgent.exe o selecciona el config.json del agente abierto."}
                 </p>
                 {config}
                 <button

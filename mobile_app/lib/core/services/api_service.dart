@@ -61,10 +61,51 @@ class SystemNetworkInfo {
 class ApiService {
   ApiService({required this.baseUri, required this.token});
 
+  static const connectionTimeout = Duration(seconds: 15);
+
   final Uri baseUri;
   final String token;
 
   Map<String, String> get _headers => {'X-Token': token};
+
+  Future<Map<String, dynamic>> module(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    final uri = baseUri.replace(path: path);
+    final response = await _request(
+      () => body == null
+          ? http.get(uri, headers: _headers)
+          : http.post(
+              uri,
+              headers: {..._headers, 'Content-Type': 'application/json'},
+              body: jsonEncode(body),
+            ),
+    );
+    final result = _decodeResponse(response);
+    if (result is! Map<String, dynamic>) {
+      throw const FormatException('Respuesta del PC no válida.');
+    }
+    return result;
+  }
+
+  Future<String> transcribe(Uint8List wav) async {
+    final request =
+        http.MultipartRequest(
+            'POST',
+            baseUri.replace(path: '/mobile/transcribe'),
+          )
+          ..headers.addAll(_headers)
+          ..files.add(
+            http.MultipartFile.fromBytes('file', wav, filename: 'voice.wav'),
+          );
+    final result = _decodeResponse(await _requestMultipart(request));
+    final text = result['text']?.toString().trim() ?? '';
+    if (text.isEmpty) {
+      throw const ApiException('No se entendió la frase. Vuelve a intentarlo.');
+    }
+    return text;
+  }
 
   Future<List<AppItem>> getApps() => _getApps('/apps');
 
@@ -169,11 +210,38 @@ class ApiService {
   }
 
   Future<void> verifyConnection() async {
-    final response = await _request(
-      () => http.get(baseUri.replace(path: '/stats'), headers: _headers),
-      timeout: const Duration(seconds: 6),
-    );
-    _decodeResponse(response);
+    // Only retry transport failures while Windows is starting the agent.
+    final clock = Stopwatch()..start();
+    final client = http.Client();
+    try {
+      while (true) {
+        final remaining = connectionTimeout - clock.elapsed;
+        if (remaining <= Duration.zero) {
+          throw const ApiException('El PC tardó demasiado en responder.');
+        }
+        try {
+          final response = await client
+              .get(baseUri.replace(path: '/system/ping'), headers: _headers)
+              .timeout(remaining);
+          final data = _decodeResponse(response);
+          if (data is! Map || data['pong'] != true) {
+            throw const FormatException(
+              'El PC devolvió una respuesta de ping no válida.',
+            );
+          }
+          return;
+        } on http.ClientException catch (error) {
+          if (connectionTimeout - clock.elapsed <= const Duration(seconds: 1)) {
+            throw ApiException('Error de comunicación: ${error.message}');
+          }
+          await Future<void>.delayed(const Duration(seconds: 1));
+        } on TimeoutException {
+          throw const ApiException('El PC tardó demasiado en responder.');
+        }
+      }
+    } finally {
+      client.close();
+    }
   }
 
   Future<int> measurePing() async {
@@ -229,9 +297,7 @@ class ApiService {
       path: '/browse',
       queryParameters: path.isEmpty ? null : {'path': path},
     );
-    final response = await _request(
-      () => http.get(uri, headers: _headers),
-    );
+    final response = await _request(() => http.get(uri, headers: _headers));
     final data = _decodeResponse(response);
     if (data is! Map) {
       throw const FormatException('El PC devolvió una carpeta no válida.');
@@ -334,7 +400,7 @@ class ApiService {
 
   Future<http.Response> _request(
     Future<http.Response> Function() request, {
-    Duration timeout = const Duration(seconds: 5),
+    Duration timeout = const Duration(seconds: 10),
   }) async {
     try {
       return await request().timeout(timeout);

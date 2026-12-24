@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Pocket PC · Android y Windows
 
 permissions:
   contents: write
@@ -9,6 +9,9 @@ on:
     paths:
       - 'mobile_app/**'
       - 'assets/**'
+      - 'pc_agent/**'
+      - 'desktop_app/**'
+      - 'scripts/compilar_pc.ps1'
       - '.github/workflows/build-android.yml'
   workflow_dispatch: # Permite lanzarlo manualmente con un botón en GitHub
 
@@ -65,7 +68,7 @@ jobs:
           printf '%s' "$KEYSTORE" | base64 --decode > "$dir/release.jks"
           printf '%s' "$PASSWORD" > "$dir/password.txt"
           unset KEYSTORE PASSWORD
-          code=$((1000 + GITHUB_RUN_NUMBER))
+          code=$((1091 + GITHUB_RUN_NUMBER))
           flutter build apk --release --build-number="$code"
           apk=build/app/outputs/flutter-apk/app-release.apk
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
@@ -84,17 +87,63 @@ jobs:
           path: mobile_app/build/app/outputs/flutter-apk/PocketPC-android.apk
           retention-days: 30
 
-      - name: Publicar APK en GitHub Releases
+  build-windows:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Preparar y comprobar el agente
+        shell: pwsh
+        run: |
+          rustup default stable
+          python -m venv pc_agent/.venv
+          pc_agent/.venv/Scripts/python.exe -m pip install -r pc_agent/requirements-dev.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --release --manifest-path pc_agent/native/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pc_agent/.venv/Scripts/python.exe -m pytest pc_agent/tests -q
+      - name: Comprobar escritorio y empaquetar
+        shell: pwsh
+        run: |
+          node --test desktop_app/tests/catalog.test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/compilar_pc.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocket-pc-windows
+          path: release/PocketPC-Setup.exe
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: [build-apk, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Publicar ambos instaladores
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: Pocket PC (Última versión)
+          target_commitish: ${{ github.sha }}
           body: |
-            ## Descargas de Pocket PC
-
-            - **Android:** descarga `PocketPC-android.apk` desde los assets de esta release e instálalo en tu teléfono.
-            - **Windows x64:** descarga `PocketPC-Setup.exe` desde los assets de esta release (incluye el agente integrado y crea accesos directos en el Escritorio y Menú Inicio). Si aún no aparece en esta release, compílalo localmente ejecutando `.\scripts\compilar_pc.ps1` en la raíz del repositorio para obtener `release\PocketPC-Setup.exe`.
-          files: mobile_app/build/app/outputs/flutter-apk/PocketPC-android.apk
+            Instala PocketPC-Setup.exe en Windows x64 y PocketPC-android.apk en Android 7 o superior.
+            Actualiza ambos dispositivos para usar las páginas sincronizadas y el asistente de voz.
+            Rust viene integrado en el instalador. La primera transcripción puede requerir la descarga del modelo.
+          files: |
+            release/PocketPC-android.apk
+            release/PocketPC-Setup.exe
+          fail_on_unmatched_files: true
           make_latest: true
-          generate_release_notes: true
           overwrite_files: true

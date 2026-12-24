@@ -42,7 +42,7 @@ export function TopBar({
       </div>
       <div
         className={"ping-chip " + pingLevel(ping)}
-        title="Latencia al agente local (cada 3 s)"
+        title="Latencia al agente local (cada 10 s)"
       >
         <span className="ping-dot" /> {ping ?? "—"} ms
       </div>

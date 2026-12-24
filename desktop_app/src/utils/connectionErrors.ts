@@ -8,8 +8,11 @@ export type ConnectionError = {
   copyCommand?: string;
 };
 
-export const FIREWALL_COMMAND =
-  'New-NetFirewallRule -DisplayName "Pocket PC Agent (8000)" -Direction Inbound -LocalPort 8000 -Protocol TCP -Action Allow -Profile Private,Public';
+export function firewallCommand(port: number) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return "";
+  const name = "PocketPC-Agent-LAN-TCP-" + port;
+  return `if (!(Get-NetFirewallRule -Name "${name}" -ErrorAction SilentlyContinue)) { New-NetFirewallRule -Name "${name}" -DisplayName "Pocket PC Agent TCP ${port} LAN" -Direction Inbound -Program "$env:APPDATA\\pocketpc-admin\\agent\\PocketPCAgent.exe" -LocalPort ${port} -Protocol TCP -RemoteAddress LocalSubnet -Action Allow -Profile Any }`;
+}
 
 function readMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -52,15 +55,14 @@ export function diagnoseConnectionError(error: unknown): ConnectionError {
   if (/(timeout|timed out|aborted|tardó|tardo|demasiado)/.test(text)) {
     return {
       kind: "timeout",
-      title: "La conexión tardó demasiado (puerto 8000 bloqueado)",
+      title: "El agente no respondió a tiempo",
       cause:
-        "El agente no responde a tiempo; el Firewall o la red pueden estar bloqueando el puerto 8000.",
+        "El agente podría seguir iniciándose o la conexión podría haberse interrumpido.",
       steps: [
-        "Comprueba que el Wi-Fi del PC esté configurado como Red privada en Windows.",
-        "Permite el puerto 8000 en el Firewall de Windows con el comando de abajo.",
+        "Comprueba que el agente esté iniciado y pulsa Reintentar conexión.",
+        "Para el acceso desde el móvil revisa la regla de red local en Avanzado.",
         "Confirma que el teléfono y el PC estén en la misma red.",
       ],
-      copyCommand: FIREWALL_COMMAND,
     };
   }
 
